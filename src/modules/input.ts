@@ -21,6 +21,8 @@ export class ModuleInput {
 		let input: GamingCanvasInput,
 			inputMouseDownLeft: boolean,
 			inputMouseDownRight: boolean,
+			inputMouseDownWheel: boolean,
+			inputMouseType: number,
 			inputMouseTypeValue: number | undefined,
 			inputMouseWheelDown: boolean,
 			inputMouseWheelDownArray: ParticleInitial<Weapon>[] = [],
@@ -61,7 +63,24 @@ export class ModuleInput {
 			propriatary = input.propriatary;
 			position = input.propriatary.position;
 
-			if (propriatary.action === GamingCanvasInputMouseAction.LEFT) {
+			if (propriatary.action === GamingCanvasInputMouseAction.WHEEL && inputMouseDownLeft !== true && inputMouseDownRight !== true) {
+				inputMouseDownWheel = propriatary.down;
+
+				if (inputMouseDownWheel === true) {
+					WorkerMainCalcBus.sendParticle({
+						arctan: 0,
+						health: particleEncodingValueHealth,
+						payload: {
+							powerPercentage: 0,
+							tankId: 0,
+						},
+						posX: position.x,
+						posY: position.y,
+						type: ParticleType.WEAPON,
+						typeValue: WeaponType.STANDARD,
+					});
+				}
+			} else if (propriatary.action === GamingCanvasInputMouseAction.LEFT) {
 				inputMouseDownLeft = propriatary.down;
 
 				if (inputMouseDownLeft === true) {
@@ -97,15 +116,20 @@ export class ModuleInput {
 				}
 			} else if (propriatary.action === GamingCanvasInputMouseAction.MOVE) {
 				if (inputMouseDownLeft === true) {
+					inputMouseType = ParticleType.SOLID;
 					inputMouseTypeValue = SolidType.LAVA;
 				} else if (inputMouseDownRight === true) {
+					inputMouseType = ParticleType.SOLID;
 					inputMouseTypeValue = SolidType.WATER;
+				} else if (inputMouseDownWheel === true) {
+					inputMouseType = ParticleType.WEAPON;
+					inputMouseTypeValue = WeaponType.STANDARD;
 				} else {
 					inputMouseTypeValue = undefined;
 				}
 
 				if (inputMouseTypeValue !== undefined) {
-					if (inputMouseWheelDown !== true) {
+					if (inputMouseWheelDown !== true || inputMouseType === ParticleType.WEAPON) {
 						WorkerMainCalcBus.sendParticle({
 							arctan: 0,
 							health: particleEncodingValueHealth,
@@ -115,7 +139,7 @@ export class ModuleInput {
 							},
 							posX: position.x,
 							posY: position.y,
-							type: ParticleType.SOLID,
+							type: inputMouseType,
 							typeValue: inputMouseTypeValue,
 						});
 					} else {
@@ -131,7 +155,7 @@ export class ModuleInput {
 									},
 									posX: position.x + x + inputMouseWheelDownSize,
 									posY: position.y + y + inputMouseWheelDownSize,
-									type: ParticleType.SOLID,
+									type: inputMouseType,
 									typeValue: inputMouseTypeValue,
 								});
 							}
@@ -152,7 +176,20 @@ export class ModuleInput {
 				inputTouchDown = propriatary.down;
 
 				if (inputTouchDown === true) {
-					if (positions.length === 1) {
+					if (positions.length === 3) {
+						WorkerMainCalcBus.sendParticle({
+							arctan: 0,
+							health: particleEncodingValueHealth,
+							payload: {
+								powerPercentage: 0,
+								tankId: 0,
+							},
+							posX: positions[0].x,
+							posY: positions[0].y,
+							type: ParticleType.WEAPON,
+							typeValue: WeaponType.STANDARD,
+						});
+					} else if (positions.length === 1) {
 						WorkerMainCalcBus.sendParticle({
 							arctan: (3 * Math.PI) / 4,
 							health: particleEncodingValueHealth,
@@ -165,7 +202,7 @@ export class ModuleInput {
 							type: ParticleType.SOLID,
 							typeValue: SolidType.LAVA,
 						});
-					} else {
+					} else if (positions.length === 2) {
 						WorkerMainCalcBus.sendParticle({
 							arctan: 0,
 							health: particleEncodingValueHealth,
@@ -182,9 +219,22 @@ export class ModuleInput {
 				}
 			} else if (propriatary.action === GamingCanvasInputTouchAction.MOVE) {
 				if (inputTouchDown === true) {
-					if (positions.length === 1) {
+					if (positions.length === 3) {
 						WorkerMainCalcBus.sendParticle({
-							arctan: (3 * Math.PI) / 4,
+							arctan: 0,
+							health: particleEncodingValueHealth,
+							payload: {
+								powerPercentage: 0,
+								tankId: 0,
+							},
+							posX: positions[0].x,
+							posY: positions[0].y,
+							type: ParticleType.WEAPON,
+							typeValue: WeaponType.STANDARD,
+						});
+					} else if (positions.length === 1) {
+						WorkerMainCalcBus.sendParticle({
+							arctan: 0,
 							health: particleEncodingValueHealth,
 							payload: {
 								powerPercentage: 0,
@@ -195,7 +245,7 @@ export class ModuleInput {
 							type: ParticleType.SOLID,
 							typeValue: SolidType.LAVA,
 						});
-					} else {
+					} else if (positions.length === 2) {
 						WorkerMainCalcBus.sendParticle({
 							arctan: 0,
 							health: particleEncodingValueHealth,

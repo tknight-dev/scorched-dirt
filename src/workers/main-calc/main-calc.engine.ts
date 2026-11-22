@@ -230,7 +230,8 @@ class WorkerMainCalcEngine {
 			collisionNextResultLiquidSwap: boolean,
 			collisionNextResultHardStop: boolean,
 			collisionNextType: number,
-			collisionWeapons: Set<number> = new Set(), // gridIndex
+			collisionWeaponGridIndex: number | undefined,
+			collisionWeaponGridIndexes: GamingCanvasDoubleLinkedList<number> = new GamingCanvasDoubleLinkedList(),
 			cpuCycleTimeInMs: number = 10,
 			grid: GamingCanvasGridUint32Array,
 			gridClone: GamingCanvasGridUint32Array | undefined,
@@ -244,6 +245,7 @@ class WorkerMainCalcEngine {
 			heightMapParticles: number[],
 			i: number,
 			particle: Particle<any>,
+			particleAdd: boolean,
 			particleId: number = 0,
 			particleLiquid: Particle<any> | undefined,
 			particleMap: Map<number, Particle<any>> = new Map(), // <gridPostion, particle>
@@ -505,9 +507,32 @@ class WorkerMainCalcEngine {
 					particleNodeNext = particleNode.next;
 					gridIndex = (particleNode.data.posX | 0) * gridSideLength + (particleNode.data.posY | 0);
 
-					// Can't conflict with the grid or another particle unless the spawning particle is a weapon
+					// Get particle that occupies the same space
 					collisionNextParticle = particleMap.get(gridIndex);
-					if (gridData[gridIndex] === 0 && (collisionNextParticle === undefined || collisionNextParticle.typeValue === SolidType.WEAPON)) {
+
+					// Validate
+					if (particleNode.data.type === ParticleType.WEAPON) {
+						if (collisionNextParticle === undefined || collisionNextParticle.typeValue !== SolidType.WEAPON) {
+							gridData[gridIndex] = 0;
+							particleAdd = true;
+
+							if (collisionNextParticle !== undefined) {
+								// remove it
+								particleMap.delete(collisionNextParticle.gridIndex);
+								particles.remove(collisionNextParticle.node);
+								if (particlePool.length < settingsParticlePoolSize) {
+									// Recover the particle if the pool is low
+									particlePool.pushEndNode(collisionNextParticle.node);
+								}
+							}
+						}
+					} else if (gridData[gridIndex] === 0 && collisionNextParticle === undefined) {
+						particleAdd = true;
+					}
+
+					// Add
+					if (particleAdd === true) {
+						particleAdd = false;
 						particleMap.set(gridIndex, particleNode.data);
 						particleNode.data.node = particles.pushEndNode(particleNode);
 
@@ -640,6 +665,7 @@ class WorkerMainCalcEngine {
 				// Calc: Physics
 				particleNode = particles.start;
 				while (particleNode !== undefined) {
+					collisionNextParticle = undefined;
 					collisionX = false;
 					collisionY = false;
 					particle = particleNode.data;
@@ -687,7 +713,6 @@ class WorkerMainCalcEngine {
 						if (posYIntegerNext >= gridYLimit) {
 							if (worldBedrock === true) {
 								collisionNextGridIndex = posXIntegerNext * gridSideLength + posYIntegerNext;
-								collisionNextParticle = undefined;
 								collisionNextType = SolidType.ROCK;
 								collisionY = true;
 								posYIntegerNext = gridYLimit - 1;
@@ -772,31 +797,7 @@ class WorkerMainCalcEngine {
 
 						// Calc: Collisions
 						if (collisionX === true || collisionY === true) {
-							// TMP
-							if (particle.typeValue === SolidType.WEAPON) {
-								particle.typeValue = SolidType.DIRT; // TMP
-							} // TMP
-							if (collisionNextType === SolidType.WEAPON) {
-								collisionNextType = SolidType.ROCK; // TMP
-							} // TMP
-
-							if (collisionNextType === SolidType.WEAPON) {
-								// console.log('COLLISION', 'WEAPON', particle.id);
-								// Colliding with a weapon is a collision false positive in all cases
-								collisionWeapons.add(collisionNextGridIndex);
-
-								if (collisionNextParticle !== undefined) {
-									particleMap.delete(collisionNextGridIndex);
-									particles.remove(collisionNextParticle.node);
-									if (particlePool.length < settingsParticlePoolSize) {
-										// Recover the particle if the pool is low
-										particlePool.pushEndNode(collisionNextParticle.node);
-									}
-								} else {
-									gridData[collisionNextGridIndex] = 0;
-									gridUpdate = true;
-								}
-							} else if (particle.typeValue === SolidType.DIRT || particle.typeValue === SolidType.ROCK) {
+							if (particle.typeValue === SolidType.DIRT || particle.typeValue === SolidType.ROCK) {
 								// console.log('COLLISION', particle.typeValue === SolidType.DIRT ? 'DIRT' : 'ROCK', particle.id);
 								switch (collisionNextType) {
 									case SolidType.DIRT:
@@ -920,11 +921,11 @@ class WorkerMainCalcEngine {
 														if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
 															physicsSplashAudioTimestamp = timestampNow;
 
-															if(Math.abs(particle.velY) > 0.8) {
+															if (Math.abs(particle.velY) > 0.8) {
 																volumeModifier = 3;
-															}else if(Math.abs(particle.velY) > 0.4) {
+															} else if (Math.abs(particle.velY) > 0.4) {
 																volumeModifier = 2;
-															}else {
+															} else {
 																volumeModifier = 1;
 															}
 
@@ -945,7 +946,10 @@ class WorkerMainCalcEngine {
 															}
 														}
 														physicsSplashes.push(
-															((xNext & 0x3ff) << 22) | ((yNext & 0x3ff) << 12) | ((collisionNextParticle.typeValue & 0xff) << 4) | Math.min(15, (Math.abs(particle.velY * 10) | 0)),
+															((xNext & 0x3ff) << 22) |
+																((yNext & 0x3ff) << 12) |
+																((collisionNextParticle.typeValue & 0xff) << 4) |
+																Math.min(15, Math.abs(particle.velY * 10) | 0),
 														);
 													}
 
@@ -1022,11 +1026,11 @@ class WorkerMainCalcEngine {
 														if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
 															physicsSplashAudioTimestamp = timestampNow;
 
-															if(Math.abs(particle.velY) > 0.8) {
+															if (Math.abs(particle.velY) > 0.8) {
 																volumeModifier = 3;
-															}else if(Math.abs(particle.velY) > 0.4) {
+															} else if (Math.abs(particle.velY) > 0.4) {
 																volumeModifier = 2;
-															}else {
+															} else {
 																volumeModifier = 1;
 															}
 
@@ -1047,7 +1051,10 @@ class WorkerMainCalcEngine {
 															}
 														}
 														physicsSplashes.push(
-															((xNext & 0x3ff) << 22) | ((yNext & 0x3ff) << 12) | ((collisionNextParticle.typeValue & 0xff) << 4) | Math.min(15, (Math.abs(particle.velY * 10) | 0)),
+															((xNext & 0x3ff) << 22) |
+																((yNext & 0x3ff) << 12) |
+																((collisionNextParticle.typeValue & 0xff) << 4) |
+																Math.min(15, Math.abs(particle.velY * 10) | 0),
 														);
 													}
 
@@ -1280,8 +1287,8 @@ class WorkerMainCalcEngine {
 									}
 								}
 							} else if (particle.typeValue === SolidType.WEAPON) {
-								console.log('COLLISION', 'WEAPON', particle.id);
-								collisionWeapons.add(posXInteger * gridSideLength + posYInteger);
+								collisionWeaponGridIndexes.pushEnd(posXInteger * gridSideLength + posYInteger);
+
 								particleMapUpdate = false;
 								particles.remove(particle.node);
 								if (particlePool.length < settingsParticlePoolSize) {
@@ -1370,22 +1377,35 @@ class WorkerMainCalcEngine {
 											if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
 												physicsSplashAudioTimestamp = timestampNow;
 
-												if(Math.abs(particle.velY) > 0.8) {
+												if (Math.abs(particle.velY) > 0.8) {
 													volumeModifier = 2;
-												}else if(Math.abs(particle.velY) > 0.4) {
+												} else if (Math.abs(particle.velY) > 0.4) {
 													volumeModifier = 1.5;
-												}else {
+												} else {
 													volumeModifier = 1;
 												}
 
 												if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-													audioPlay(AssetCategory.AUDIO_EFFECT, AssetCategoryEffect.WATER_SPLASH_01, volumeModifier, collisionNextParticle.gridIndex);
+													audioPlay(
+														AssetCategory.AUDIO_EFFECT,
+														AssetCategoryEffect.WATER_SPLASH_01,
+														volumeModifier,
+														collisionNextParticle.gridIndex,
+													);
 												} else {
-													audioPlay(AssetCategory.AUDIO_EFFECT, AssetCategoryEffect.WATER_SPLASH_02, volumeModifier, collisionNextParticle.gridIndex);
+													audioPlay(
+														AssetCategory.AUDIO_EFFECT,
+														AssetCategoryEffect.WATER_SPLASH_02,
+														volumeModifier,
+														collisionNextParticle.gridIndex,
+													);
 												}
 											}
 											physicsSplashes.push(
-												((xNext & 0x3ff) << 22) | ((yNext & 0x3ff) << 12) | ((collisionNextParticle.typeValue & 0xff) << 4) | Math.min(15, (Math.abs(particle.velY * 10) | 0)),
+												((xNext & 0x3ff) << 22) |
+													((yNext & 0x3ff) << 12) |
+													((collisionNextParticle.typeValue & 0xff) << 4) |
+													Math.min(15, Math.abs(particle.velY * 10) | 0),
 											);
 
 											// Water column must be resting on the ground
@@ -1443,6 +1463,27 @@ class WorkerMainCalcEngine {
 								if (particlePool.length < settingsParticlePoolSize) {
 									// Recover the particle if the pool is low
 									particlePool.pushEndNode(particle.node);
+								}
+							}
+
+							// Calc: Weapons
+							if (collisionWeaponGridIndexes.length !== 0) {
+								console.log('boom', collisionWeaponGridIndexes.length);
+
+								// Add new explosions to the end of the linked list to chain explosions
+								collisionWeaponGridIndex = collisionWeaponGridIndexes.popStart();
+								while (collisionWeaponGridIndex !== undefined) {
+									// TODO
+									// TODO
+									// TODO
+									// TODO
+									// TODO
+									// TODO
+									// TODO
+									// TODO
+
+									// Done
+									collisionWeaponGridIndex = collisionWeaponGridIndexes.popStart();
 								}
 							}
 						}
@@ -1607,7 +1648,7 @@ class WorkerMainCalcEngine {
 				}
 
 				// Encode: Particles
-				if (particles.length !== 0) {
+				if (particles.length > 0) {
 					particleNode = particles.start;
 					particle = (<GamingCanvasDoubleLinkedListNode<Particle<any>>>particleNode).data;
 					particlesEncoded = new Uint32Array(particles.length);
