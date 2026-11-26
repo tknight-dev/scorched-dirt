@@ -22,14 +22,14 @@ export interface WeaponTypeProperty {
 	damageExplosive: number;
 	damageStandard: number; // Un-armored damage
 	detonationAtomizeRadius: number; // Integer
-	detonationExplosiveRadius: number; // Integer
+	detonationExplosiveRadius: number; // Integer, must be greater than or equal to the atomizing radius
 	piercingArmor: number;
 	piercingSolid: number; // How many solids get atomized before detonation
 	type: WeaponType;
 	weight: number;
 }
 
-export const shotTypeProperties: { [key in WeaponType]: WeaponTypeProperty } = {
+export const WeaponTypeProperties: { [key in WeaponType]: WeaponTypeProperty } = {
 	[WeaponType.ARMOR_PIERCING]: {
 		cost: 0,
 		damageArmor: 8,

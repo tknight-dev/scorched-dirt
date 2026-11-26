@@ -2,9 +2,12 @@ import { GamingCanvasDoubleLinkedList, GamingCanvasDoubleLinkedListNode, GamingC
 import { GamingCanvasGridUint32Array } from '../../gaming-canvas/modules/grid/grid.js';
 import {
 	SolidType,
+	SolidTypeMaskValue,
+	SolidTypeMuxWeapon,
+	SolidTypeWeaponMap,
 	World,
 	worldEncodingMaskHealth,
-	worldEncodingMaskType,
+	worldEncodingMaskSolidType,
 	worldEncodingShiftHealth,
 	worldEncodingValueHealth,
 } from '../../models/world.model.js';
@@ -18,7 +21,7 @@ import {
 	ParticleType,
 } from '../../models/physics.model.js';
 import { WindStrength, WorldSize } from '../../models/settings.model.js';
-import { Weapon } from '../../models/weapon.model.js';
+import { Weapon, WeaponType, WeaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
 import {
 	WorkerMainCalcBusInputCmd,
 	WorkerMainCalcBusInputDataInit,
@@ -33,7 +36,6 @@ import {
 } from './main-calc.model.js';
 import { Tank } from '../../models/tank.model.js';
 import { AssetCategory, AssetCategoryEffect, AssetManagerManifestInstanceAudio, ModuleAssets } from '../../modules/assets.js';
-import { AssetManagerManifestInstance } from '../../gaming-canvas/modules/asset-manager-node/models.js';
 
 /**
  * @author tknight-dev
@@ -72,6 +74,11 @@ interface AudioInstance {
 	instance: number;
 	x: number;
 	y: number;
+}
+
+interface WeaponInstance {
+	gridIndex: number;
+	type: WeaponType;
 }
 
 class WorkerMainCalcEngine {
@@ -223,6 +230,7 @@ class WorkerMainCalcEngine {
 			audioPostStack: WorkerMainCalcBusOutputAudio[],
 			audioRequestCounter: number = 0,
 			buffers: ArrayBufferLike[] = [],
+			distance: number,
 			collisionX: boolean,
 			collisionY: boolean,
 			collisionNextGridIndex: number,
@@ -230,8 +238,8 @@ class WorkerMainCalcEngine {
 			collisionNextResultLiquidSwap: boolean,
 			collisionNextResultHardStop: boolean,
 			collisionNextType: number,
-			collisionWeaponGridIndex: number | undefined,
-			collisionWeaponGridIndexes: GamingCanvasDoubleLinkedList<number> = new GamingCanvasDoubleLinkedList(),
+			collisionWeapon: WeaponInstance | undefined,
+			collisionWeapons: GamingCanvasDoubleLinkedList<WeaponInstance> = new GamingCanvasDoubleLinkedList(),
 			cpuCycleTimeInMs: number = 10,
 			grid: GamingCanvasGridUint32Array,
 			gridClone: GamingCanvasGridUint32Array | undefined,
@@ -257,6 +265,7 @@ class WorkerMainCalcEngine {
 			particlePoolInstanceNode: GamingCanvasDoubleLinkedListNode<Particle<any>> | undefined,
 			particles: GamingCanvasDoubleLinkedList<Particle<any>> = new GamingCanvasDoubleLinkedList(),
 			particlesEncoded: Uint32Array | undefined,
+			particlesEncodedLast: boolean,
 			physicsGravity: number = 0.0005,
 			physicsGravityLiquid: boolean,
 			physicsGravityLimit: number = -1,
@@ -302,9 +311,17 @@ class WorkerMainCalcEngine {
 			statAudioRaw: Float32Array,
 			velMaxAbs: number,
 			volumeModifier: number,
+			weaponDetonationAtomizeRadius: number,
+			weaponDetonationExplosiveRadius: number,
+			weaponDamageArmor: number,
+			weaponDamageExplosive: number,
+			weaponDamageStandard: number,
+			weaponType: WeaponType,
+			weaponTypeProperties: WeaponTypeProperty,
 			world: World,
 			worldBedrock: boolean,
 			x: number,
+			xNextIndex: number,
 			xNext: number,
 			xVel: number,
 			y: number,
@@ -481,7 +498,7 @@ class WorkerMainCalcEngine {
 				for (x = 0; x < gridSideLength; x++) {
 					for (y = 0; y < gridSideLength; y++) {
 						gridIndex = x * gridSideLength + y;
-						collisionNextType = gridData[gridIndex] & worldEncodingMaskType;
+						collisionNextType = gridData[gridIndex] & worldEncodingMaskSolidType;
 
 						if (collisionNextType === SolidType.LAVA || collisionNextType === SolidType.WATER) {
 							if (y < gridYLimit === true) {
@@ -512,7 +529,7 @@ class WorkerMainCalcEngine {
 
 					// Validate
 					if (particleNode.data.type === ParticleType.WEAPON) {
-						if (collisionNextParticle === undefined || collisionNextParticle.typeValue !== SolidType.WEAPON) {
+						if (collisionNextParticle === undefined || collisionNextParticle.type !== ParticleType.WEAPON) {
 							gridData[gridIndex] = 0;
 							particleAdd = true;
 
@@ -754,7 +771,7 @@ class WorkerMainCalcEngine {
 									if (collisionNextParticle !== undefined) {
 										collisionNextType = collisionNextParticle.typeValue;
 									} else {
-										collisionNextType = gridData[gridIndex] & worldEncodingMaskType;
+										collisionNextType = gridData[gridIndex] & worldEncodingMaskSolidType;
 									}
 								}
 							}
@@ -771,7 +788,7 @@ class WorkerMainCalcEngine {
 									if (collisionNextParticle !== undefined) {
 										collisionNextType = collisionNextParticle.typeValue;
 									} else {
-										collisionNextType = gridData[gridIndex] & worldEncodingMaskType;
+										collisionNextType = gridData[gridIndex] & worldEncodingMaskSolidType;
 									}
 								}
 							}
@@ -789,7 +806,7 @@ class WorkerMainCalcEngine {
 									if (collisionNextParticle !== undefined) {
 										collisionNextType = collisionNextParticle.typeValue;
 									} else {
-										collisionNextType = gridData[gridIndex] & worldEncodingMaskType;
+										collisionNextType = gridData[gridIndex] & worldEncodingMaskSolidType;
 									}
 								}
 							}
@@ -797,621 +814,323 @@ class WorkerMainCalcEngine {
 
 						// Calc: Collisions
 						if (collisionX === true || collisionY === true) {
-							if (particle.typeValue === SolidType.DIRT || particle.typeValue === SolidType.ROCK) {
-								// console.log('COLLISION', particle.typeValue === SolidType.DIRT ? 'DIRT' : 'ROCK', particle.id);
-								switch (collisionNextType) {
-									case SolidType.DIRT:
-										if (collisionNextParticle !== undefined) {
-											// console.log('  >> ON DIRT A');
-											if (collisionX === true) {
-												particle.posX = posXInteger;
-												particle.velX *= 0.5;
-												collisionNextParticle.velX += particle.velX;
-											}
-											if (collisionY === true) {
-												particle.posY = posYInteger;
-												particle.velY *= 0.5;
-												collisionNextParticle.velY += particle.velY;
-											}
-										} else {
-											// console.log('  >> ON DIRT B');
-											collisionNextResultHardStop = true;
+							// Check if the particle is colliding with a weapon in the map
+							if (particle.type === ParticleType.TANK) {
+								console.log('lol');
+							} else if (
+								particle.type === ParticleType.WEAPON ||
+								(collisionNextParticle === undefined && (collisionNextType & SolidTypeMuxWeapon) !== 0)
+							) {
+								if (particle.type === ParticleType.WEAPON) {
+									// Weapon particle exploded
+									collisionWeapons.pushEnd({
+										gridIndex: posXInteger * gridSideLength + posYInteger,
+										type: particle.typeValue,
+									});
 
-											/**
-											 * Dirt ceiling collapse
-											 */
-											yNext = collisionNextGridIndex % gridSideLength;
-											if (collisionY === true && particle.velY > 0) {
-												gridIndex = collisionNextGridIndex;
-												xNext = (collisionNextGridIndex - yNext) / gridSideLength;
-												for (; yNext > -1; gridIndex--, yNext--) {
-													if (
-														particleMap.has(gridIndex) === true ||
-														(gridData[gridIndex] & worldEncodingMaskHealth) === 0 ||
-														(gridData[gridIndex] & worldEncodingMaskType) !== SolidType.DIRT
-													) {
-														break;
-													}
+									particleMapUpdate = false;
+									particles.remove(particle.node);
+									if (particlePool.length < settingsParticlePoolSize) {
+										// Recover the particle if the pool is low
+										particlePool.pushEndNode(particle.node);
+									}
+								} else {
+									// Weapon embedded in the map exploded
+									collisionWeapons.pushEnd({
+										gridIndex: collisionNextGridIndex,
+										type: <WeaponType>SolidTypeWeaponMap[collisionNextType],
+									});
 
-													// Convert grid solid to particle
-													particlePoolInstance = particleFromPool(
-														gridIndex,
-														(gridData[gridIndex] & worldEncodingMaskHealth) >> worldEncodingShiftHealth,
-														ParticleType.SOLID,
-														gridData[gridIndex] & worldEncodingMaskType,
-														xNext,
-														yNext,
-													);
-
-													// Done
-													gridData[gridIndex] = 0;
-													gridUpdate = true;
-												}
-											}
-										}
-										break;
-									case SolidType.LAVA:
-										// console.log('  >> ON LAVA');
-										if (collisionNextParticle === undefined) {
-											console.error('MainCalc > collision: DIRT on LAVA failed');
-											if (particleMapUpdate === true) {
-												particleMap.set(particle.gridIndex, particle);
-											}
-											particleNode = particleNodeNext;
-											continue;
-										}
-
-										if (particle.typeValue === SolidType.DIRT) {
-											collisionNextResultHardStop = true;
-											particle.typeValue = SolidType.LAVA;
-
-											if (collisionX === true) {
-												particle.posX = posXInteger;
-												particle.velX = 0;
-											}
-											if (collisionY === true) {
-												particle.posY = posYInteger;
-												particle.velY = 0;
-											}
-										} else {
-											// ROCK
-											collisionNextResultLiquidSwap = true;
-										}
-										break;
-									case SolidType.ROCK:
-										// console.log('  >> ON ROCK');
-										collisionNextResultHardStop = true;
-										break;
-									case SolidType.WATER:
-										// console.log('  >> ON WATER');
-										collisionNextResultLiquidSwap = true;
-										break;
-									case SolidType.WEAPON:
-										console.error('MainCalc > collision: DIRT on WEAPON failed');
-										break;
+									gridData[collisionNextGridIndex] = 0;
+									gridUpdate = true;
 								}
-							} else if (particle.typeValue === SolidType.LAVA || particle.typeValue === SolidType.WATER) {
-								if (particle.typeValue === SolidType.LAVA) {
+							} else if (particle.type === ParticleType.SOLID) {
+								if (particle.typeValue === SolidType.DIRT || particle.typeValue === SolidType.ROCK) {
+									// console.log('COLLISION', particle.typeValue === SolidType.DIRT ? 'DIRT' : 'ROCK', particle.id);
 									switch (collisionNextType) {
 										case SolidType.DIRT:
-										case SolidType.ROCK:
-											// console.log('COLLISION', 'LAVA > DIRT/ROCK', particle.id);
-											collisionNextResultHardStop = true;
-											break;
-										case SolidType.LAVA:
-											// console.log('COLLISION', 'LAVA > LAVA', particle.id);
 											if (collisionNextParticle !== undefined) {
+												// console.log('  >> ON DIRT A');
 												if (collisionX === true) {
 													particle.posX = posXInteger;
 													particle.velX *= 0.5;
 													collisionNextParticle.velX += particle.velX;
 												}
 												if (collisionY === true) {
-													gridIndex = (collisionNextParticle.posX | 0) * gridSideLength + (collisionNextParticle.posY | 0);
-
-													// Splash
-													if (
-														Math.abs(particle.velY) > physicsSplashesVelocityMin &&
-														particleMap.has(gridIndex - 3) !== true &&
-														particleMap.has(gridIndex + 1) === true
-													) {
-														xNext = collisionNextParticle.posX | 0;
-														yNext = collisionNextParticle.posY | 0;
-
-														if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
-															physicsSplashAudioTimestamp = timestampNow;
-
-															if (Math.abs(particle.velY) > 0.8) {
-																volumeModifier = 3;
-															} else if (Math.abs(particle.velY) > 0.4) {
-																volumeModifier = 2;
-															} else {
-																volumeModifier = 1;
-															}
-
-															if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-																audioPlay(
-																	AssetCategory.AUDIO_EFFECT,
-																	AssetCategoryEffect.WATER_SPLASH_01,
-																	volumeModifier,
-																	collisionNextParticle.gridIndex,
-																);
-															} else {
-																audioPlay(
-																	AssetCategory.AUDIO_EFFECT,
-																	AssetCategoryEffect.WATER_SPLASH_02,
-																	volumeModifier,
-																	collisionNextParticle.gridIndex,
-																);
-															}
-														}
-														physicsSplashes.push(
-															((xNext & 0x3ff) << 22) |
-																((yNext & 0x3ff) << 12) |
-																((collisionNextParticle.typeValue & 0xff) << 4) |
-																Math.min(15, Math.abs(particle.velY * 10) | 0),
-														);
-													}
-
 													particle.posY = posYInteger;
 													particle.velY *= 0.5;
 													collisionNextParticle.velY += particle.velY;
 												}
-											}
-											break;
-										case SolidType.WATER:
-											// console.log('COLLISION', 'LAVA > WATER', particle.id);
+											} else {
+												// console.log('  >> ON DIRT B');
+												collisionNextResultHardStop = true;
 
-											// Convert LAVA to ROCK
-											particle.typeValue = SolidType.ROCK;
+												/**
+												 * Dirt ceiling collapse
+												 */
+												yNext = collisionNextGridIndex % gridSideLength;
+												if (collisionY === true && particle.velY > 0) {
+													gridIndex = collisionNextGridIndex;
+													xNext = (collisionNextGridIndex - yNext) / gridSideLength;
+													for (; yNext > -1; gridIndex--, yNext--) {
+														if (
+															particleMap.has(gridIndex) === true ||
+															(gridData[gridIndex] & worldEncodingMaskHealth) === 0 ||
+															(gridData[gridIndex] & worldEncodingMaskSolidType) !== SolidType.DIRT
+														) {
+															break;
+														}
 
-											// Half the time the water evaporates
-											if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-												if (collisionNextParticle !== undefined) {
-													particleMap.delete(collisionNextParticle.gridIndex);
-													particles.remove(collisionNextParticle.node);
-													if (particlePool.length < settingsParticlePoolSize) {
-														// Recover the particle if the pool is low
-														particlePool.pushEndNode(collisionNextParticle.node);
+														// Convert grid solid to particle
+														particlePoolInstance = particleFromPool(
+															gridIndex,
+															(gridData[gridIndex] & worldEncodingMaskHealth) >> worldEncodingShiftHealth,
+															ParticleType.SOLID,
+															gridData[gridIndex] & worldEncodingMaskSolidType,
+															xNext,
+															yNext,
+														);
+
+														// Done
+														gridData[gridIndex] = 0;
+														gridUpdate = true;
 													}
 												}
+											}
+											break;
+										case SolidType.LAVA:
+											// console.log('  >> ON LAVA');
+											if (collisionNextParticle === undefined) {
+												console.error('MainCalc > collision: DIRT on LAVA failed');
+												if (particleMapUpdate === true) {
+													particleMap.set(particle.gridIndex, particle);
+												}
+												particleNode = particleNodeNext;
+												continue;
+											}
+
+											if (particle.typeValue === SolidType.DIRT) {
+												collisionNextResultHardStop = true;
+												particle.typeValue = SolidType.LAVA;
+
+												if (collisionX === true) {
+													particle.posX = posXInteger;
+													particle.velX = 0;
+												}
+												if (collisionY === true) {
+													particle.posY = posYInteger;
+													particle.velY = 0;
+												}
 											} else {
+												// ROCK
 												collisionNextResultLiquidSwap = true;
 											}
 											break;
-										case SolidType.WEAPON:
-											console.error('MainCalc > collision: LAVA on WEAPON failed');
-											break;
-									}
-								} else {
-									switch (collisionNextType) {
-										case SolidType.DIRT:
 										case SolidType.ROCK:
-											// console.log('COLLISION', 'WATER > SOLID', particle.id);
+											// console.log('  >> ON ROCK');
 											collisionNextResultHardStop = true;
 											break;
-										case SolidType.LAVA:
-											// console.log('COLLISION', 'WATER > LAVA', particle.id);
-											// Convert LAVA to ROCK and Remove water
-											if (collisionNextParticle !== undefined) {
-												collisionNextParticle.typeValue = SolidType.ROCK;
-											}
-
-											particles.remove(particle.node);
-											if (particlePool.length < settingsParticlePoolSize) {
-												// Recover the particle if the pool is low
-												particlePool.pushEndNode(particle.node);
-											}
-											particleNode = particleNodeNext;
-											continue;
 										case SolidType.WATER:
-											// console.log('COLLISION', 'WATER > WATER', particle.id);
-											if (collisionNextParticle !== undefined) {
-												if (collisionX === true) {
-													particle.posX = posXInteger;
-													particle.velX *= 0.5;
-													collisionNextParticle.velX += particle.velX;
-												}
-												if (collisionY === true) {
-													gridIndex = (collisionNextParticle.posX | 0) * gridSideLength + (collisionNextParticle.posY | 0);
-													if (
-														Math.abs(particle.velY) > physicsSplashesVelocityMin &&
-														particleMap.has(gridIndex - 5) !== true &&
-														particleMap.has(gridIndex + 1) === true
-													) {
-														xNext = collisionNextParticle.posX | 0;
-														yNext = collisionNextParticle.posY | 0;
+											// console.log('  >> ON WATER');
+											collisionNextResultLiquidSwap = true;
+											break;
+									}
+								} else if (particle.typeValue === SolidType.LAVA || particle.typeValue === SolidType.WATER) {
+									if (particle.typeValue === SolidType.LAVA) {
+										switch (collisionNextType) {
+											case SolidType.DIRT:
+											case SolidType.ROCK:
+												// console.log('COLLISION', 'LAVA > DIRT/ROCK', particle.id);
+												collisionNextResultHardStop = true;
+												break;
+											case SolidType.LAVA:
+												// console.log('COLLISION', 'LAVA > LAVA', particle.id);
+												if (collisionNextParticle !== undefined) {
+													if (collisionX === true) {
+														particle.posX = posXInteger;
+														particle.velX *= 0.5;
+														collisionNextParticle.velX += particle.velX;
+													}
+													if (collisionY === true) {
+														gridIndex = (collisionNextParticle.posX | 0) * gridSideLength + (collisionNextParticle.posY | 0);
 
 														// Splash
-														if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
-															physicsSplashAudioTimestamp = timestampNow;
-
-															if (Math.abs(particle.velY) > 0.8) {
-																volumeModifier = 3;
-															} else if (Math.abs(particle.velY) > 0.4) {
-																volumeModifier = 2;
-															} else {
-																volumeModifier = 1;
-															}
-
-															if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-																audioPlay(
-																	AssetCategory.AUDIO_EFFECT,
-																	AssetCategoryEffect.WATER_SPLASH_01,
-																	volumeModifier,
-																	collisionNextParticle.gridIndex,
-																);
-															} else {
-																audioPlay(
-																	AssetCategory.AUDIO_EFFECT,
-																	AssetCategoryEffect.WATER_SPLASH_02,
-																	volumeModifier,
-																	collisionNextParticle.gridIndex,
-																);
-															}
-														}
-														physicsSplashes.push(
-															((xNext & 0x3ff) << 22) |
-																((yNext & 0x3ff) << 12) |
-																((collisionNextParticle.typeValue & 0xff) << 4) |
-																Math.min(15, Math.abs(particle.velY * 10) | 0),
-														);
-													}
-
-													particle.posY = posYInteger;
-													particle.velY *= 0.5;
-													collisionNextParticle.velY += particle.velY;
-												}
-											}
-											break;
-										case SolidType.WEAPON:
-											console.error('MainCalc > collision: WATER on WEAPON failed');
-											break;
-									}
-								}
-
-								/**
-								 * Liquid redistributions
-								 */
-								if (
-									collisionY === true && // Falling collision
-									collisionNextResultLiquidSwap !== true &&
-									posYIntegerNext > posYInteger // Colliding downwards
-								) {
-									x = particle.posX | 0;
-									y = particle.posY | 0;
-									gridIndex = x * gridSideLength;
-
-									// Only calculate for the top-most layer of liquid
-									physicsLiquidAvailable = true;
-									particleLiquid = particleMap.get(gridIndex + (y - 1));
-									if (particleLiquid === undefined || particleLiquid.typeValue !== particle.typeValue) {
-										// Water column must be resting on the ground
-										physicsLiquidAvailable = false;
-										for (yNext = y + 1; yNext < gridYLimit; yNext++) {
-											gridIndexEff = gridIndex + yNext;
-
-											if (gridData[gridIndexEff] !== 0) {
-												physicsLiquidAvailable = true;
-												yNext--; // Offset to reference the last y value before reaching the ground
-												break;
-											} else if (particleMap.has(gridIndexEff) !== true) {
-												break;
-											}
-										}
-
-										// Exception for bedrock at the bottom of the map
-										if (worldBedrock === true && yNext === gridYLimit) {
-											physicsLiquidAvailable = true;
-											yNext--;
-										}
-
-										if (physicsLiquidAvailable === true) {
-											// Same-type redistribution
-											if (collisionNextType === particle.typeValue) {
-												// Random initial direction
-												if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-													physicsLiquidDirection = physicsLiquidDirections[0];
-													physicsLiquidDirections[0] = physicsLiquidDirections[1];
-													physicsLiquidDirections[1] = physicsLiquidDirection;
-												}
-
-												// Iterate from the bottom to the top to find an available position
-												physicsLiquidMoved = false;
-												for (; yNext !== y; yNext--) {
-													// Iterate left and right to find an available position
-													for (physicsLiquidDirection of physicsLiquidDirections) {
-														physicsLiquidOverAirCount = 0;
-
-														// Iterate in a horizontal direction to find an available position
-														// xNext = x + direction so as to not reference the immediate vertical column of liquids
-														for (
-															xNext = x + physicsLiquidDirection;
-															xNext !== -1 && xNext !== gridSideLength;
-															xNext += physicsLiquidDirection
+														if (
+															Math.abs(particle.velY) > physicsSplashesVelocityMin &&
+															particleMap.has(gridIndex - 3) !== true &&
+															particleMap.has(gridIndex + 1) === true
 														) {
-															gridIndex = xNext * gridSideLength + yNext;
+															xNext = collisionNextParticle.posX | 0;
+															yNext = collisionNextParticle.posY | 0;
 
-															// Check if the next position is a particle
-															particleLiquid = particleMap.get(gridIndex);
-															if (particleLiquid !== undefined) {
-																if (particle.typeValue === particleLiquid.typeValue) {
-																	// How far out over the air are we stretching?
-																	if (gridData[gridIndex + 1] === 0 && particleMap.has(gridIndex + 1) !== true) {
-																		physicsLiquidOverAirCount++;
+															if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
+																physicsSplashAudioTimestamp = timestampNow;
 
-																		// Limit how wide a waterfall of liquids can be based on the height of the original particle
-																		// Randomize effect to simulate turbulence
-																		if (
-																			randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true ||
-																			physicsLiquidOverAirCount >= yNext - y
-																		) {
-																			break;
-																		}
-																	}
-
-																	continue;
+																if (Math.abs(particle.velY) > 0.8) {
+																	volumeModifier = 3;
+																} else if (Math.abs(particle.velY) > 0.4) {
+																	volumeModifier = 2;
+																} else {
+																	volumeModifier = 1;
 																}
 
-																// Lava collides with water
-																if (particle.typeValue === SolidType.LAVA && particleLiquid.typeValue === SolidType.WATER) {
-																	particle.typeValue = SolidType.ROCK;
-
-																	// Move Particle to new position
-																	collisionNextResultHardStop = false;
-																	particle.posX = xNext + (particle.posX % 1);
-																	particle.posY = yNext + (particle.posY % 1);
-
-																	xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-																	if (xVel < physicsLiquidDirectionMomentumMax) {
-																		particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
-																	}
-
-																	// Remove the water particle
-																	particleMap.delete(particleLiquid.gridIndex);
-																	particles.remove(particleLiquid.node);
-																	if (particlePool.length < settingsParticlePoolSize) {
-																		// Recover the particle if the pool is low
-																		particlePool.pushEndNode(particleLiquid.node);
-																	}
-
-																	physicsLiquidMoved = true;
-																	break;
+																if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+																	audioPlay(
+																		AssetCategory.AUDIO_EFFECT,
+																		AssetCategoryEffect.WATER_SPLASH_01,
+																		volumeModifier,
+																		collisionNextParticle.gridIndex,
+																	);
+																} else {
+																	audioPlay(
+																		AssetCategory.AUDIO_EFFECT,
+																		AssetCategoryEffect.WATER_SPLASH_02,
+																		volumeModifier,
+																		collisionNextParticle.gridIndex,
+																	);
 																}
-
-																// Water collides with Lava
-																if (particle.typeValue === SolidType.WATER && particleLiquid.typeValue === SolidType.LAVA) {
-																	particleLiquid.typeValue = SolidType.ROCK;
-
-																	// Half the time the water evaporates
-																	if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-																		particleMapUpdate = false;
-																		particles.remove(particle.node);
-																		if (particlePool.length < settingsParticlePoolSize) {
-																			// Recover the particle if the pool is low
-																			particlePool.pushEndNode(particle.node);
-																		}
-																		physicsLiquidMoved = true;
-																		break;
-																	}
-																}
-
-																// Next position not available in this direction
-																break;
-															} else if (gridData[gridIndex] !== 0) {
-																// Next position not available in this direction
-																break;
-															} else {
-																// Move Particle to new position
-																collisionNextResultHardStop = false;
-																particle.posX = xNext + (particle.posX % 1);
-																particle.posY = yNext + (particle.posY % 1);
-
-																xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-																if (xVel < physicsLiquidDirectionMomentumMax) {
-																	particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
-																}
-
-																physicsLiquidMoved = true;
-																break;
 															}
+															physicsSplashes.push(
+																((xNext & 0x3ff) << 22) |
+																	((yNext & 0x3ff) << 12) |
+																	((collisionNextParticle.typeValue & 0xff) << 4) |
+																	Math.min(15, Math.abs(particle.velY * 10) | 0),
+															);
 														}
 
-														// Water was repositioned, exit the loop
-														if (physicsLiquidMoved === true) {
-															break;
-														}
-													}
-
-													// Water was repositioned, exit the loop
-													if (physicsLiquidMoved === true) {
-														break;
+														particle.posY = posYInteger;
+														particle.velY *= 0.5;
+														collisionNextParticle.velY += particle.velY;
 													}
 												}
-											} else if (y < gridYLimit) {
-												// Different-type redistribution
-												// Random initial direction
+												break;
+											case SolidType.WATER:
+												// console.log('COLLISION', 'LAVA > WATER', particle.id);
+
+												// Convert LAVA to ROCK
+												particle.typeValue = SolidType.ROCK;
+
+												// Half the time the water evaporates
 												if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-													physicsLiquidDirection = physicsLiquidDirections[0];
-													physicsLiquidDirections[0] = physicsLiquidDirections[1];
-													physicsLiquidDirections[1] = physicsLiquidDirection;
-												}
-
-												for (physicsLiquidDirection of physicsLiquidDirections) {
-													xNext = x + physicsLiquidDirection;
-
-													if (xNext !== 0 && xNext !== gridSideLength) {
-														gridIndex = xNext * gridSideLength + y;
-
-														// Check if the next position is a particle
-														particleLiquid = particleMap.get(gridIndex);
-														if (particleLiquid !== undefined) {
-															// Check if the next same liquid position is stackable for redistribution
-															if (particle.typeValue === particleLiquid.typeValue) {
-																xNext += physicsLiquidDirection;
-																gridIndex = xNext * gridSideLength + y;
-
-																particleLiquid = particleMap.get(gridIndex);
-																if (particleLiquid === undefined && gridData[gridIndex] === 0) {
-																	// Move Particle to new position
-																	collisionNextResultHardStop = false;
-																	particle.posX += physicsLiquidDirection * 2;
-
-																	xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-																	if (xVel < physicsLiquidDirectionMomentumMax) {
-																		particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
-																	}
-
-																	physicsLiquidMoved = true;
-																}
-															}
-
-															break;
-														} else if (gridData[gridIndex] === 0) {
-															// Move Particle to new position
-															collisionNextResultHardStop = false;
-															particle.posX += physicsLiquidDirection;
-
-															xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-															if (xVel < physicsLiquidDirectionMomentumMax) {
-																particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
-															}
-
-															physicsLiquidMoved = true;
-															break;
+													if (collisionNextParticle !== undefined) {
+														particleMap.delete(collisionNextParticle.gridIndex);
+														particles.remove(collisionNextParticle.node);
+														if (particleNodeNext === collisionNextParticle.node) {
+															particleNodeNext = undefined;
+														}
+														if (particlePool.length < settingsParticlePoolSize) {
+															// Recover the particle if the pool is low
+															particlePool.pushEndNode(collisionNextParticle.node);
 														}
 													}
+												} else {
+													collisionNextResultLiquidSwap = true;
 												}
-											}
+												break;
+										}
+									} else {
+										switch (collisionNextType) {
+											case SolidType.DIRT:
+											case SolidType.ROCK:
+												// console.log('COLLISION', 'WATER > SOLID', particle.id);
+												collisionNextResultHardStop = true;
+												break;
+											case SolidType.LAVA:
+												// console.log('COLLISION', 'WATER > LAVA', particle.id);
+												// Convert LAVA to ROCK and Remove water
+												if (collisionNextParticle !== undefined) {
+													collisionNextParticle.typeValue = SolidType.ROCK;
+												}
+
+												particles.remove(particle.node);
+												if (particlePool.length < settingsParticlePoolSize) {
+													// Recover the particle if the pool is low
+													particlePool.pushEndNode(particle.node);
+												}
+												particleNode = particleNodeNext;
+												continue;
+											case SolidType.WATER:
+												// console.log('COLLISION', 'WATER > WATER', particle.id);
+												if (collisionNextParticle !== undefined) {
+													if (collisionX === true) {
+														particle.posX = posXInteger;
+														particle.velX *= 0.5;
+														collisionNextParticle.velX += particle.velX;
+													}
+													if (collisionY === true) {
+														gridIndex = (collisionNextParticle.posX | 0) * gridSideLength + (collisionNextParticle.posY | 0);
+														if (
+															Math.abs(particle.velY) > physicsSplashesVelocityMin &&
+															particleMap.has(gridIndex - 5) !== true &&
+															particleMap.has(gridIndex + 1) === true
+														) {
+															xNext = collisionNextParticle.posX | 0;
+															yNext = collisionNextParticle.posY | 0;
+
+															// Splash
+															if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
+																physicsSplashAudioTimestamp = timestampNow;
+
+																if (Math.abs(particle.velY) > 0.8) {
+																	volumeModifier = 3;
+																} else if (Math.abs(particle.velY) > 0.4) {
+																	volumeModifier = 2;
+																} else {
+																	volumeModifier = 1;
+																}
+
+																if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+																	audioPlay(
+																		AssetCategory.AUDIO_EFFECT,
+																		AssetCategoryEffect.WATER_SPLASH_01,
+																		volumeModifier,
+																		collisionNextParticle.gridIndex,
+																	);
+																} else {
+																	audioPlay(
+																		AssetCategory.AUDIO_EFFECT,
+																		AssetCategoryEffect.WATER_SPLASH_02,
+																		volumeModifier,
+																		collisionNextParticle.gridIndex,
+																	);
+																}
+															}
+															physicsSplashes.push(
+																((xNext & 0x3ff) << 22) |
+																	((yNext & 0x3ff) << 12) |
+																	((collisionNextParticle.typeValue & 0xff) << 4) |
+																	Math.min(15, Math.abs(particle.velY * 10) | 0),
+															);
+														}
+
+														particle.posY = posYInteger;
+														particle.velY *= 0.5;
+														collisionNextParticle.velY += particle.velY;
+													}
+												}
+												break;
 										}
 									}
-								}
-							} else if (particle.typeValue === SolidType.WEAPON) {
-								collisionWeaponGridIndexes.pushEnd(posXInteger * gridSideLength + posYInteger);
 
-								particleMapUpdate = false;
-								particles.remove(particle.node);
-								if (particlePool.length < settingsParticlePoolSize) {
-									// Recover the particle if the pool is low
-									particlePool.pushEndNode(particle.node);
-								}
-							}
+									/**
+									 * Liquid redistributions
+									 */
+									if (
+										collisionY === true && // Falling collision
+										collisionNextResultLiquidSwap !== true &&
+										posYIntegerNext > posYInteger // Colliding downwards
+									) {
+										x = particle.posX | 0;
+										y = particle.posY | 0;
+										gridIndex = x * gridSideLength;
 
-							// Calc: Hard Stop
-							if (collisionNextResultHardStop === true) {
-								// console.log('    >> HARD STOP', collisionX, collisionY);
-								collisionNextResultHardStop = false;
-
-								if (collisionX === true && collisionY === true) {
-									particle.posX = posXInteger;
-									particle.posY = posYInteger;
-									particle.velX = 0;
-									particle.velY = 0;
-
-									posXIntegerNext = posXInteger;
-									posYIntegerNext = posYInteger;
-								} else if (collisionX === true) {
-									particle.posX = posXInteger;
-									particle.velX = 0;
-									particle.velY *= physicsResistanceSecondary;
-
-									posXIntegerNext = posXInteger;
-								} else {
-									particle.velX *= physicsResistanceSecondary;
-									particle.posY = posYInteger;
-									particle.velY = 0;
-
-									posYIntegerNext = posYInteger;
-								}
-							}
-
-							// Calc: Liquid Swap (swap liquid with solid as solid moves through the liquid)
-							if (collisionNextResultLiquidSwap === true) {
-								collisionNextResultLiquidSwap = false;
-
-								if (collisionNextParticle === undefined) {
-									console.error('MainCalc > collision: Liquid swap failed');
-								} else {
-									// console.log(
-									// 	'    >> LIQUID SWAP',
-									// 	collisionX,
-									// 	collisionY,
-									// 	particle.posX | 0,
-									// 	particle.posY | 0,
-									// 	collisionNextParticle.posX | 0,
-									// 	collisionNextParticle.posY | 0,
-									// );
-
-									// Mapping: Remove
-									particleMap.delete(collisionNextParticle.gridIndex);
-
-									// Position
-									if (collisionX === true) {
-										particle.posX = posXIntegerNext + (particle.posX % 1);
-										collisionNextParticle.posX = posXInteger + (collisionNextParticle.posX % 1);
-
-										particle.velX *= physicsResistanceLiquidSurfaceTensionX;
-									}
-
-									if (collisionY === true) {
-										particle.posY = posYIntegerNext + (particle.posY % 1);
-										collisionNextParticle.posY = posYInteger + (collisionNextParticle.posY % 1);
-									}
-
-									// Mapping: Set
-									collisionNextParticle.gridIndex = posXInteger * gridSideLength + posYInteger;
-									particleMap.set(collisionNextParticle.gridIndex, collisionNextParticle);
-
-									// Surface Tension
-									if (collisionY === true) {
-										particleLiquid = particleMap.get(collisionNextParticle.gridIndex - 1);
-										if (
-											particleLiquid === undefined ||
-											particleLiquid.type !== ParticleType.SOLID ||
-											(particleLiquid.typeValue !== SolidType.LAVA && particleLiquid.typeValue !== SolidType.WATER)
-										) {
-											xNext = collisionNextParticle.posX | 0;
-											yNext = collisionNextParticle.posY | 0;
-
-											// Splash
-											if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
-												physicsSplashAudioTimestamp = timestampNow;
-
-												if (Math.abs(particle.velY) > 0.8) {
-													volumeModifier = 2;
-												} else if (Math.abs(particle.velY) > 0.4) {
-													volumeModifier = 1.5;
-												} else {
-													volumeModifier = 1;
-												}
-
-												if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
-													audioPlay(
-														AssetCategory.AUDIO_EFFECT,
-														AssetCategoryEffect.WATER_SPLASH_01,
-														volumeModifier,
-														collisionNextParticle.gridIndex,
-													);
-												} else {
-													audioPlay(
-														AssetCategory.AUDIO_EFFECT,
-														AssetCategoryEffect.WATER_SPLASH_02,
-														volumeModifier,
-														collisionNextParticle.gridIndex,
-													);
-												}
-											}
-											physicsSplashes.push(
-												((xNext & 0x3ff) << 22) |
-													((yNext & 0x3ff) << 12) |
-													((collisionNextParticle.typeValue & 0xff) << 4) |
-													Math.min(15, Math.abs(particle.velY * 10) | 0),
-											);
-
+										// Only calculate for the top-most layer of liquid
+										physicsLiquidAvailable = true;
+										particleLiquid = particleMap.get(gridIndex + (y - 1));
+										if (particleLiquid === undefined || particleLiquid.typeValue !== particle.typeValue) {
 											// Water column must be resting on the ground
-											gridIndex = xNext * gridSideLength;
 											physicsLiquidAvailable = false;
-											for (yNext = yNext + 2; yNext < gridYLimit; yNext++) {
+											for (yNext = y + 1; yNext < gridYLimit; yNext++) {
 												gridIndexEff = gridIndex + yNext;
 
 												if (gridData[gridIndexEff] !== 0) {
@@ -1423,10 +1142,328 @@ class WorkerMainCalcEngine {
 												}
 											}
 
+											// Exception for bedrock at the bottom of the map
+											if (worldBedrock === true && yNext === gridYLimit) {
+												physicsLiquidAvailable = true;
+												yNext--;
+											}
+
 											if (physicsLiquidAvailable === true) {
-												yVel = particle.velY < 0 ? -particle.velY : particle.velY;
-												if (yVel > physicsResistanceLiquidLimitY) {
-													particle.velY *= physicsResistanceLiquidSurfaceTensionY;
+												// Same-type redistribution
+												if (collisionNextType === particle.typeValue) {
+													// Random initial direction
+													if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+														physicsLiquidDirection = physicsLiquidDirections[0];
+														physicsLiquidDirections[0] = physicsLiquidDirections[1];
+														physicsLiquidDirections[1] = physicsLiquidDirection;
+													}
+
+													// Iterate from the bottom to the top to find an available position
+													physicsLiquidMoved = false;
+													for (; yNext !== y; yNext--) {
+														// Iterate left and right to find an available position
+														for (physicsLiquidDirection of physicsLiquidDirections) {
+															physicsLiquidOverAirCount = 0;
+
+															// Iterate in a horizontal direction to find an available position
+															// xNext = x + direction so as to not reference the immediate vertical column of liquids
+															for (
+																xNext = x + physicsLiquidDirection;
+																xNext !== -1 && xNext !== gridSideLength;
+																xNext += physicsLiquidDirection
+															) {
+																gridIndex = xNext * gridSideLength + yNext;
+
+																// Check if the next position is a particle
+																particleLiquid = particleMap.get(gridIndex);
+																if (particleLiquid !== undefined) {
+																	if (particle.typeValue === particleLiquid.typeValue) {
+																		// How far out over the air are we stretching?
+																		if (gridData[gridIndex + 1] === 0 && particleMap.has(gridIndex + 1) !== true) {
+																			physicsLiquidOverAirCount++;
+
+																			// Limit how wide a waterfall of liquids can be based on the height of the original particle
+																			// Randomize effect to simulate turbulence
+																			if (
+																				randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true ||
+																				physicsLiquidOverAirCount >= yNext - y
+																			) {
+																				break;
+																			}
+																		}
+
+																		continue;
+																	}
+
+																	// Lava collides with water
+																	if (particle.typeValue === SolidType.LAVA && particleLiquid.typeValue === SolidType.WATER) {
+																		particle.typeValue = SolidType.ROCK;
+
+																		// Move Particle to new position
+																		collisionNextResultHardStop = false;
+																		particle.posX = xNext + (particle.posX % 1);
+																		particle.posY = yNext + (particle.posY % 1);
+
+																		xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+																		if (xVel < physicsLiquidDirectionMomentumMax) {
+																			particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																		}
+
+																		// Remove the water particle
+																		particleMap.delete(particleLiquid.gridIndex);
+																		particles.remove(particleLiquid.node);
+																		if (particlePool.length < settingsParticlePoolSize) {
+																			// Recover the particle if the pool is low
+																			particlePool.pushEndNode(particleLiquid.node);
+																		}
+																		if (particleNodeNext === particleLiquid.node) {
+																			particleNodeNext = undefined;
+																		}
+
+																		physicsLiquidMoved = true;
+																		break;
+																	}
+
+																	// Water collides with Lava
+																	if (particle.typeValue === SolidType.WATER && particleLiquid.typeValue === SolidType.LAVA) {
+																		particleLiquid.typeValue = SolidType.ROCK;
+
+																		// Half the time the water evaporates
+																		if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+																			particleMapUpdate = false;
+																			particles.remove(particle.node);
+																			if (particlePool.length < settingsParticlePoolSize) {
+																				// Recover the particle if the pool is low
+																				particlePool.pushEndNode(particle.node);
+																			}
+																			physicsLiquidMoved = true;
+																			break;
+																		}
+																	}
+
+																	// Next position not available in this direction
+																	break;
+																} else if (gridData[gridIndex] !== 0) {
+																	// Next position not available in this direction
+																	break;
+																} else {
+																	// Move Particle to new position
+																	collisionNextResultHardStop = false;
+																	particle.posX = xNext + (particle.posX % 1);
+																	particle.posY = yNext + (particle.posY % 1);
+
+																	xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+																	if (xVel < physicsLiquidDirectionMomentumMax) {
+																		particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																	}
+
+																	physicsLiquidMoved = true;
+																	break;
+																}
+															}
+
+															// Water was repositioned, exit the loop
+															if (physicsLiquidMoved === true) {
+																break;
+															}
+														}
+
+														// Water was repositioned, exit the loop
+														if (physicsLiquidMoved === true) {
+															break;
+														}
+													}
+												} else if (y < gridYLimit) {
+													// Different-type redistribution
+													// Random initial direction
+													if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+														physicsLiquidDirection = physicsLiquidDirections[0];
+														physicsLiquidDirections[0] = physicsLiquidDirections[1];
+														physicsLiquidDirections[1] = physicsLiquidDirection;
+													}
+
+													for (physicsLiquidDirection of physicsLiquidDirections) {
+														xNext = x + physicsLiquidDirection;
+
+														if (xNext !== 0 && xNext !== gridSideLength) {
+															gridIndex = xNext * gridSideLength + y;
+
+															// Check if the next position is a particle
+															particleLiquid = particleMap.get(gridIndex);
+															if (particleLiquid !== undefined) {
+																// Check if the next same liquid position is stackable for redistribution
+																if (particle.typeValue === particleLiquid.typeValue) {
+																	xNext += physicsLiquidDirection;
+																	gridIndex = xNext * gridSideLength + y;
+
+																	particleLiquid = particleMap.get(gridIndex);
+																	if (particleLiquid === undefined && gridData[gridIndex] === 0) {
+																		// Move Particle to new position
+																		collisionNextResultHardStop = false;
+																		particle.posX += physicsLiquidDirection * 2;
+
+																		xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+																		if (xVel < physicsLiquidDirectionMomentumMax) {
+																			particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																		}
+
+																		physicsLiquidMoved = true;
+																	}
+																}
+
+																break;
+															} else if (gridData[gridIndex] === 0) {
+																// Move Particle to new position
+																collisionNextResultHardStop = false;
+																particle.posX += physicsLiquidDirection;
+
+																xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+																if (xVel < physicsLiquidDirectionMomentumMax) {
+																	particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																}
+
+																physicsLiquidMoved = true;
+																break;
+															}
+														}
+													}
+												}
+											}
+										}
+									}
+								}
+
+								// Calc: Hard Stop
+								if (collisionNextResultHardStop === true) {
+									// console.log('    >> HARD STOP', collisionX, collisionY);
+									collisionNextResultHardStop = false;
+
+									if (collisionX === true && collisionY === true) {
+										particle.posX = posXInteger;
+										particle.posY = posYInteger;
+										particle.velX = 0;
+										particle.velY = 0;
+
+										posXIntegerNext = posXInteger;
+										posYIntegerNext = posYInteger;
+									} else if (collisionX === true) {
+										particle.posX = posXInteger;
+										particle.velX = 0;
+										particle.velY *= physicsResistanceSecondary;
+
+										posXIntegerNext = posXInteger;
+									} else {
+										particle.velX *= physicsResistanceSecondary;
+										particle.posY = posYInteger;
+										particle.velY = 0;
+
+										posYIntegerNext = posYInteger;
+									}
+								}
+
+								// Calc: Liquid Swap (swap liquid with solid as solid moves through the liquid)
+								if (collisionNextResultLiquidSwap === true) {
+									collisionNextResultLiquidSwap = false;
+
+									if (collisionNextParticle === undefined) {
+										console.error('MainCalc > collision: Liquid swap failed');
+									} else {
+										// console.log(
+										// 	'    >> LIQUID SWAP',
+										// 	collisionX,
+										// 	collisionY,
+										// 	particle.posX | 0,
+										// 	particle.posY | 0,
+										// 	collisionNextParticle.posX | 0,
+										// 	collisionNextParticle.posY | 0,
+										// );
+
+										// Mapping: Remove
+										particleMap.delete(collisionNextParticle.gridIndex);
+
+										// Position
+										if (collisionX === true) {
+											particle.posX = posXIntegerNext + (particle.posX % 1);
+											collisionNextParticle.posX = posXInteger + (collisionNextParticle.posX % 1);
+
+											particle.velX *= physicsResistanceLiquidSurfaceTensionX;
+										}
+
+										if (collisionY === true) {
+											particle.posY = posYIntegerNext + (particle.posY % 1);
+											collisionNextParticle.posY = posYInteger + (collisionNextParticle.posY % 1);
+										}
+
+										// Mapping: Set
+										collisionNextParticle.gridIndex = posXInteger * gridSideLength + posYInteger;
+										particleMap.set(collisionNextParticle.gridIndex, collisionNextParticle);
+
+										// Surface Tension
+										if (collisionY === true) {
+											particleLiquid = particleMap.get(collisionNextParticle.gridIndex - 1);
+											if (
+												particleLiquid === undefined ||
+												particleLiquid.type !== ParticleType.SOLID ||
+												(particleLiquid.typeValue !== SolidType.LAVA && particleLiquid.typeValue !== SolidType.WATER)
+											) {
+												xNext = collisionNextParticle.posX | 0;
+												yNext = collisionNextParticle.posY | 0;
+
+												// Splash
+												if (timestampNow - physicsSplashAudioTimestamp > physicsSplashAudioLimitInMs) {
+													physicsSplashAudioTimestamp = timestampNow;
+
+													if (Math.abs(particle.velY) > 0.8) {
+														volumeModifier = 2;
+													} else if (Math.abs(particle.velY) > 0.4) {
+														volumeModifier = 1.5;
+													} else {
+														volumeModifier = 1;
+													}
+
+													if (randomNumbers[randomNumbersIndex++ % randomNumberLength] > 0.5 === true) {
+														audioPlay(
+															AssetCategory.AUDIO_EFFECT,
+															AssetCategoryEffect.WATER_SPLASH_01,
+															volumeModifier,
+															collisionNextParticle.gridIndex,
+														);
+													} else {
+														audioPlay(
+															AssetCategory.AUDIO_EFFECT,
+															AssetCategoryEffect.WATER_SPLASH_02,
+															volumeModifier,
+															collisionNextParticle.gridIndex,
+														);
+													}
+												}
+												physicsSplashes.push(
+													((xNext & 0x3ff) << 22) |
+														((yNext & 0x3ff) << 12) |
+														((collisionNextParticle.typeValue & 0xff) << 4) |
+														Math.min(15, Math.abs(particle.velY * 10) | 0),
+												);
+
+												// Water column must be resting on the ground
+												gridIndex = xNext * gridSideLength;
+												physicsLiquidAvailable = false;
+												for (yNext = yNext + 2; yNext < gridYLimit; yNext++) {
+													gridIndexEff = gridIndex + yNext;
+
+													if (gridData[gridIndexEff] !== 0) {
+														physicsLiquidAvailable = true;
+														yNext--; // Offset to reference the last y value before reaching the ground
+														break;
+													} else if (particleMap.has(gridIndexEff) !== true) {
+														break;
+													}
+												}
+
+												if (physicsLiquidAvailable === true) {
+													yVel = particle.velY < 0 ? -particle.velY : particle.velY;
+													if (yVel > physicsResistanceLiquidLimitY) {
+														particle.velY *= physicsResistanceLiquidSurfaceTensionY;
+													}
 												}
 											}
 										}
@@ -1447,8 +1484,9 @@ class WorkerMainCalcEngine {
 								particle.velY = 0;
 							}
 
-							// Calc: Brick It
+							// Calc: Convert Particle To Grid (bricking)
 							if (
+								particle.type === ParticleType.SOLID &&
 								(particle.typeValue === SolidType.DIRT || particle.typeValue === SolidType.ROCK) &&
 								collisionNextParticle === undefined && // make sure solids don't brick unless colliding with non-particles
 								particle.velX === 0 &&
@@ -1467,23 +1505,137 @@ class WorkerMainCalcEngine {
 							}
 
 							// Calc: Weapons
-							if (collisionWeaponGridIndexes.length !== 0) {
-								console.log('boom', collisionWeaponGridIndexes.length);
-
+							if (collisionWeapons.length !== 0) {
 								// Add new explosions to the end of the linked list to chain explosions
-								collisionWeaponGridIndex = collisionWeaponGridIndexes.popStart();
-								while (collisionWeaponGridIndex !== undefined) {
-									// TODO
-									// TODO
-									// TODO
-									// TODO
-									// TODO
-									// TODO
-									// TODO
-									// TODO
+								collisionWeapon = collisionWeapons.popStart();
+								while (collisionWeapon !== undefined) {
+									// Meta
+									gridIndex = collisionWeapon.gridIndex;
+									weaponType = collisionWeapon.type;
+									weaponTypeProperties = WeaponTypeProperties[weaponType];
+
+									// Meta: Extended
+									weaponDetonationAtomizeRadius = weaponTypeProperties.detonationAtomizeRadius;
+									weaponDetonationExplosiveRadius = weaponTypeProperties.detonationExplosiveRadius;
+									weaponDamageArmor = weaponTypeProperties.damageArmor;
+									weaponDamageExplosive = weaponTypeProperties.damageExplosive;
+									weaponDamageStandard = weaponTypeProperties.damageStandard;
+
+									// Calc: Explosion
+									y = gridIndex % gridSideLength;
+									x = (gridIndex - y) / gridSideLength;
+									for (xNext = x - weaponDetonationExplosiveRadius; xNext < x + weaponDetonationExplosiveRadius; xNext++) {
+										xNextIndex = xNext * gridSideLength;
+
+										for (yNext = y - weaponDetonationExplosiveRadius; yNext < y + weaponDetonationExplosiveRadius; yNext++) {
+											gridIndexEff = xNextIndex + yNext;
+
+											/**
+											 * Grid
+											 */
+											if ((gridData[gridIndexEff] & worldEncodingMaskHealth) !== 0) {
+												distance = (((xNext - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
+
+												if (distance <= weaponDetonationAtomizeRadius) {
+													// Trigger a weapon?
+													collisionNextType = gridData[gridIndexEff] & worldEncodingMaskSolidType;
+													if ((collisionNextType & SolidTypeMuxWeapon) !== 0) {
+														collisionWeapons.pushEnd({
+															gridIndex: gridIndexEff,
+															type: <WeaponType>SolidTypeWeaponMap[collisionNextType],
+														});
+													}
+
+													// Elements within this distance are instantly deleted
+													gridData[gridIndexEff] = 0;
+													gridUpdate = true;
+												} else if (distance <= weaponDetonationExplosiveRadius) {
+													// Trigger a weapon?
+													collisionNextType = gridData[gridIndexEff] & worldEncodingMaskSolidType;
+													if ((collisionNextType & SolidTypeMuxWeapon) !== 0) {
+														collisionWeapons.pushEnd({
+															gridIndex: gridIndexEff,
+															type: <WeaponType>SolidTypeWeaponMap[collisionNextType],
+														});
+													} else {
+														// Elements within this distance are energized
+													}
+												}
+											} else {
+												/**
+												 * Particle
+												 */
+												collisionNextParticle = particleMap.get(gridIndexEff);
+												if (collisionNextParticle !== undefined) {
+													collisionNextType = collisionNextParticle.type;
+													distance = (((xNext - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
+
+													if (collisionNextType === ParticleType.SOLID) {
+														/**
+														 * Particle: Solid
+														 */
+														if (distance <= weaponDetonationAtomizeRadius) {
+															// Elements within this distance are instantly deleted
+
+															particleMap.delete(collisionNextParticle.gridIndex);
+															particles.remove(collisionNextParticle.node);
+															if (particleNodeNext === collisionNextParticle.node) {
+																particleNodeNext = undefined;
+															}
+															if (particlePool.length < settingsParticlePoolSize) {
+																// Recover the particle if the pool is low
+																particlePool.pushEndNode(collisionNextParticle.node);
+															}
+														} else if (distance <= weaponDetonationExplosiveRadius) {
+															// Elements within this distance are energized
+
+															gridUpdate = true;
+															switch (gridData[gridIndexEff] & worldEncodingMaskSolidType) {
+																case SolidType.DIRT:
+																case SolidType.LAVA:
+																case SolidType.WATER:
+																	// Arctan of the explosion origin to pixel center
+																	// calcArcTan = Math.atan2(y + 0.5 - yPos, xPos - (x + 0.5)) + GamingCanvasConstPI_1_000;
+																	// if (calcArcTan < 0) {
+																	// 	calcArcTan += GamingCanvasConstPI_2_000;
+																	// } else if (calcArcTan >= GamingCanvasConstPI_2_000) {
+																	// 	calcArcTan -= GamingCanvasConstPI_2_000;
+																	// }
+																	// // shotData.arctan = calcArcTan; // this value should be calc'd between current and previous positions
+																	// // pixel.velX += calcDamageExplosive * mathCOS(x); // attach to new object??
+																	// // pixel.velY += calcDamageExplosive * mathSIN(x); // attach to new object??
+																	break;
+																case SolidType.ROCK:
+																	break;
+															}
+														}
+													} else if (collisionNextType === ParticleType.WEAPON) {
+														/**
+														 * Particle: Weapon
+														 */
+														collisionWeapons.pushEnd({
+															gridIndex: collisionNextParticle.gridIndex,
+															type: collisionNextParticle.typeValue,
+														});
+
+														// Remove weapon particle
+														particleMap.delete(collisionNextParticle.gridIndex);
+														particles.remove(collisionNextParticle.node);
+														if (particleNodeNext === collisionNextParticle.node) {
+															particleNodeNext = undefined;
+														}
+														if (particlePool.length < settingsParticlePoolSize) {
+															// Recover the particle if the pool is low
+															particlePool.pushEndNode(collisionNextParticle.node);
+														}
+													}
+												}
+											}
+										}
+									}
 
 									// Done
-									collisionWeaponGridIndex = collisionWeaponGridIndexes.popStart();
+									collisionWeapon = collisionWeapons.popStart();
 								}
 							}
 						}
@@ -1504,72 +1656,6 @@ class WorkerMainCalcEngine {
 					}
 					particleNode = particleNodeNext;
 				}
-
-				// shot = shots.start;
-				// while (shot !== undefined) {
-				// 	shotComplete = true; // Just explode
-				// 	shotData = shot.data;
-				// 	shotTypeProperty = shotTypeProperties[shot.data.payload.type];
-				// 	xPos = shotData.posXInteger;
-				// 	yPos = shotData.posYInteger;
-
-				// 	// Dirt: Activate
-				// 	calcAnnihilationRadius = shotTypeProperty.annihilationRadius;
-				// 	calcDamageExplosive = shotTypeProperty.damageExplosive;
-				// 	calcExplosiveRadius = shotTypeProperty.explosiveRadius;
-				// 	for (x = xPos - calcExplosiveRadius; x < xPos + calcExplosiveRadius; x++) {
-				// 		xIndex = x * gridSideLength;
-
-				// 		for (y = yPos - calcExplosiveRadius; y < yPos + calcExplosiveRadius; y++) {
-				// 			if ((gridData[xIndex + y] & worldGridMaskActive) !== 0) {
-				// 				calcDistance = ((x - xPos) ** 2 + (y - yPos) ** 2) ** 0.5;
-
-				// 				if (calcDistance <= calcAnnihilationRadius) {
-				// 					// This radius gets completely deleted
-
-				// 					gridUpdate = true;
-				// 					switch (gridData[xIndex + y] & worldGridMaskType) {
-				// 						case SolidType.DIRT:
-				// 						case SolidType.LAVA:
-				// 						case SolidType.WATER:
-				// 							gridData[xIndex + y] &= ~worldGridMaskActive; // Remove active state
-				// 							break;
-				// 						case SolidType.ROCK:
-				// 							break;
-				// 					}
-				// 				} else if (calcDistance <= calcExplosiveRadius) {
-				// 					// This radius gets energized particles
-
-				// 					gridUpdate = true;
-				// 					switch (gridData[xIndex + y] & worldGridMaskType) {
-				// 						case SolidType.DIRT:
-				// 						case SolidType.LAVA:
-				// 						case SolidType.WATER:
-				// 							// Arctan of the explosion origin to pixel center
-				// 							calcArcTan = Math.atan2(y + 0.5 - yPos, xPos - (x + 0.5)) + GamingCanvasConstPI_1_000;
-				// 							if (calcArcTan < 0) {
-				// 								calcArcTan += GamingCanvasConstPI_2_000;
-				// 							} else if (calcArcTan >= GamingCanvasConstPI_2_000) {
-				// 								calcArcTan -= GamingCanvasConstPI_2_000;
-				// 							}
-				// 							// shotData.arctan = calcArcTan; // this value should be calc'd between current and previous positions
-				// 							// pixel.velX += calcDamageExplosive * mathCOS(x); // attach to new object??
-				// 							// pixel.velY += calcDamageExplosive * mathSIN(x); // attach to new object??
-				// 							break;
-				// 						case SolidType.ROCK:
-				// 							break;
-				// 					}
-				// 				}
-				// 			}
-				// 		}
-				// 	}
-
-				// 	// Done
-				// 	if (shotComplete === true) {
-				// 		shots.remove(<any>shot);
-				// 	}
-				// 	shot = shot.next;
-				// }
 
 				// Done
 				statAll.watchStop();
@@ -1652,6 +1738,7 @@ class WorkerMainCalcEngine {
 					particleNode = particles.start;
 					particle = (<GamingCanvasDoubleLinkedListNode<Particle<any>>>particleNode).data;
 					particlesEncoded = new Uint32Array(particles.length);
+					particlesEncodedLast = true;
 
 					// Encode
 					for (i = 0; i < particlesEncoded.length; i++) {
@@ -1670,7 +1757,16 @@ class WorkerMainCalcEngine {
 					}
 					buffers.push(particlesEncoded.buffer);
 				} else {
-					particlesEncoded = undefined;
+					if (particlesEncodedLast === true) {
+						// Broadcast that there are no particles (only once)
+						particlesEncodedLast = false;
+
+						particlesEncoded = new Uint32Array(0);
+						buffers.push(particlesEncoded.buffer);
+					} else {
+						// Nothing to do
+						particlesEncoded = undefined;
+					}
 				}
 
 				// Encode: Splashes

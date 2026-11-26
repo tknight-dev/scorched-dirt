@@ -84,6 +84,15 @@ export class ModuleWorld {
 			}
 		}
 
+		// Weapons
+		for (x = 5; x < 6; x++) {
+			xIndex = x * worldSize;
+
+			for (y = (yLimit * 0.5) | 0; y < yLimit; y += 5) {
+				gridData[xIndex + y] = worldEncodingMaskHealth | SolidType.WEAPON_LANDMINE;
+			}
+		}
+
 		// Void
 		for (x = (worldSize / 4) | 0; x < ((worldSize / 3) | 0); x++) {
 			xIndex = x * worldSize;

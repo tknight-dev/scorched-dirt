@@ -1,7 +1,7 @@
 import { GamingCanvas, GamingCanvasRenderStyle, GamingCanvasReport, GamingCanvasStat } from '../../gaming-canvas/main/index.js';
 import { GamingCanvasGridCamera, GamingCanvasGridUint32Array, GamingCanvasGridViewport } from '../../gaming-canvas/modules/grid/index.js';
 import { ParticleInitialBase } from '../../models/physics.model.js';
-import { SolidType, World, worldEncodingMaskType } from '../../models/world.model.js';
+import { SolidType, SolidTypeMuxWeapon, World, worldEncodingMaskSolidType } from '../../models/world.model.js';
 import {
 	WorkerGridVideoBusInputCmd,
 	WorkerGridVideoBusInputDataCalcHeightMaps,
@@ -249,7 +249,7 @@ class WorkerGridVideoEngine {
 				for (x = 0; x < gridSideLength; x++) {
 					for (y = 0; y < gridSideLength; y++) {
 						gridIndex = x * gridSideLength + y;
-						yType = gridData[gridIndex] & worldEncodingMaskType;
+						yType = gridData[gridIndex] & worldEncodingMaskSolidType;
 
 						if (yType === SolidType.LAVA || yType === SolidType.WATER) {
 							gridData[gridIndex] = 0;
@@ -335,7 +335,7 @@ class WorkerGridVideoEngine {
 
 						if (gridData[gridIndex] !== 0 && y !== yMax) {
 							// Draw previous segment type
-							if (yType !== (gridData[gridIndex] & worldEncodingMaskType)) {
+							if (yType !== (gridData[gridIndex] & worldEncodingMaskSolidType)) {
 								if (y2 === -10) {
 									cacheGridContext.fillRect(
 										(x - gridViewportWidthStartEff) * gridViewportCellSizePx,
@@ -360,21 +360,28 @@ class WorkerGridVideoEngine {
 							// Start new segment type
 							if (y1 === -10) {
 								y1 = y;
-								yType = gridData[gridIndex] & worldEncodingMaskType;
+								yType = gridData[gridIndex] & worldEncodingMaskSolidType;
 
-								switch (yType) {
-									case SolidType.DIRT:
-										cacheGridContext.fillStyle = '#804000';
-										break;
-									case SolidType.LAVA:
-										cacheGridContext.fillStyle = '#dd0000';
-										break;
-									case SolidType.ROCK:
-										cacheGridContext.fillStyle = '#404040';
-										break;
-									case SolidType.WATER:
-										cacheGridContext.fillStyle = '#0000dd';
-										break;
+								if ((yType & SolidTypeMuxWeapon) !== 0) {
+									cacheGridContext.fillStyle = '#ffffff';
+								} else {
+									switch (yType) {
+										case SolidType.DIRT:
+											cacheGridContext.fillStyle = '#804000';
+											break;
+										case SolidType.LAVA:
+											cacheGridContext.fillStyle = '#dd0000';
+											break;
+										case SolidType.ROCK:
+											cacheGridContext.fillStyle = '#404040';
+											break;
+										case SolidType.WATER:
+											cacheGridContext.fillStyle = '#0000dd';
+											break;
+										case SolidType.WATER:
+											cacheGridContext.fillStyle = '#0000dd';
+											break;
+									}
 								}
 							} else {
 								y2 = y;

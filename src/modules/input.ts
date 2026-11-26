@@ -6,7 +6,6 @@ import { particleEncodingValueHealth, ParticleInitial, ParticleType } from '../m
 import { Weapon, WeaponType } from '../models/weapon.model.js';
 import { SolidType } from '../models/world.model.js';
 import { WorkerMainCalcBus } from '../workers/main-calc/main-calc.bus.js';
-import { ModuleSettings } from './settings.js';
 
 /**
  * @author tknight-dev
