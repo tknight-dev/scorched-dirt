@@ -109,8 +109,9 @@ export class ModuleBridge {
 			/**
 			 * Data Transfer: Effects
 			 */
-			if (data.splashes !== undefined) {
+			if (data.explosions !== undefined || data.splashes !== undefined) {
 				WorkerEffectsVideoBus.sendCalc({
+					explosions: data.explosions,
 					splashes: data.splashes,
 				});
 			}

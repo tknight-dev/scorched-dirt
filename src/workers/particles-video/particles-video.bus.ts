@@ -8,7 +8,7 @@ import {
 	WorkerParticlesVideoBusInputDataSettings,
 	WorkerParticlesVideoBusInputDataView,
 	WorkerParticlesVideoBusOutputCmd,
-	WorkerParticlesVideoBusOutputDataStats,
+	WorkerParticlesVideoBusOutputStats,
 	WorkerParticlesVideoBusOutputPayload,
 } from './particles-video.model.js';
 
@@ -18,7 +18,7 @@ import {
 
 export class WorkerParticlesVideoBus {
 	private static callbackInitComplete: (status: boolean) => void;
-	private static callbackStats: (data: WorkerParticlesVideoBusOutputDataStats) => void;
+	private static callbackStats: (data: WorkerParticlesVideoBusOutputStats) => void;
 	private static worker: Worker;
 
 	public static initialize(
@@ -80,7 +80,7 @@ export class WorkerParticlesVideoBus {
 						break;
 					case WorkerParticlesVideoBusOutputCmd.STATS:
 						if (WorkerParticlesVideoBus.callbackStats !== undefined) {
-							WorkerParticlesVideoBus.callbackStats(<WorkerParticlesVideoBusOutputDataStats>payload.data);
+							WorkerParticlesVideoBus.callbackStats(<WorkerParticlesVideoBusOutputStats>payload.data);
 						}
 						break;
 				}
@@ -155,7 +155,7 @@ export class WorkerParticlesVideoBus {
 		});
 	}
 
-	public static setCallbackStats(callbackStats: (data: WorkerParticlesVideoBusOutputDataStats) => void): void {
+	public static setCallbackStats(callbackStats: (data: WorkerParticlesVideoBusOutputStats) => void): void {
 		WorkerParticlesVideoBus.callbackStats = callbackStats;
 	}
 }

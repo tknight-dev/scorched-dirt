@@ -1,4 +1,10 @@
-import { GamingCanvasDoubleLinkedList, GamingCanvasDoubleLinkedListNode, GamingCanvasStat } from '../../gaming-canvas/main/index.js';
+import {
+	GamingCanvasConstPI_1_000,
+	GamingCanvasConstPI_2_000,
+	GamingCanvasDoubleLinkedList,
+	GamingCanvasDoubleLinkedListNode,
+	GamingCanvasStat,
+} from '../../gaming-canvas/main/index.js';
 import { GamingCanvasGridUint32Array } from '../../gaming-canvas/modules/grid/grid.js';
 import {
 	SolidType,
@@ -33,9 +39,10 @@ import {
 	WorkerMainCalcBusStats,
 	WorkerMainCalcBusOutputAudio,
 	WorkerMainCalcBusInputDataAudio,
+	WorkerMainCalcBusOutputExplosion,
 } from './main-calc.model.js';
 import { Tank } from '../../models/tank.model.js';
-import { AssetCategory, AssetCategoryEffect, AssetManagerManifestInstanceAudio, ModuleAssets } from '../../modules/assets.js';
+import { AssetCategory, AssetCategoryEffect, assetCategoryEffectExplosions, AssetManagerManifestInstanceAudio, ModuleAssets } from '../../modules/assets.js';
 
 /**
  * @author tknight-dev
@@ -74,11 +81,6 @@ interface AudioInstance {
 	instance: number;
 	x: number;
 	y: number;
-}
-
-interface WeaponInstance {
-	gridIndex: number;
-	type: WeaponType;
 }
 
 class WorkerMainCalcEngine {
@@ -225,12 +227,14 @@ class WorkerMainCalcEngine {
 	 * Main Loop
 	 */
 	private static animationLoop(): void {
-		let audio: Map<number, AudioInstance> = WorkerMainCalcEngine.audio,
+		let arcTan: number,
+			audio: Map<number, AudioInstance> = WorkerMainCalcEngine.audio,
 			audioInstance: AudioInstance,
 			audioPostStack: WorkerMainCalcBusOutputAudio[],
 			audioRequestCounter: number = 0,
 			buffers: ArrayBufferLike[] = [],
 			distance: number,
+			explosions: WorkerMainCalcBusOutputExplosion[] = [],
 			collisionX: boolean,
 			collisionY: boolean,
 			collisionNextGridIndex: number,
@@ -238,9 +242,13 @@ class WorkerMainCalcEngine {
 			collisionNextResultLiquidSwap: boolean,
 			collisionNextResultHardStop: boolean,
 			collisionNextType: number,
-			collisionWeapon: WeaponInstance | undefined,
-			collisionWeapons: GamingCanvasDoubleLinkedList<WeaponInstance> = new GamingCanvasDoubleLinkedList(),
+			collisionWeapon: WorkerMainCalcBusOutputExplosion | undefined,
+			collisionWeapons: GamingCanvasDoubleLinkedList<WorkerMainCalcBusOutputExplosion> = new GamingCanvasDoubleLinkedList(),
 			cpuCycleTimeInMs: number = 10,
+			force: number,
+			forceVelMax: number = 0.5,
+			forceX: number,
+			forceY: number,
 			grid: GamingCanvasGridUint32Array,
 			gridClone: GamingCanvasGridUint32Array | undefined,
 			gridData: Uint32Array, // AKA inactive solids
@@ -252,6 +260,9 @@ class WorkerMainCalcEngine {
 			heightMapGrid: number[],
 			heightMapParticles: number[],
 			i: number,
+			mathAtan2: any = Math.atan2,
+			mathCos: any = Math.cos,
+			mathSin: any = Math.sin,
 			particle: Particle<any>,
 			particleAdd: boolean,
 			particleId: number = 0,
@@ -292,6 +303,7 @@ class WorkerMainCalcEngine {
 			posYInteger: number,
 			posYIntegerNext: number,
 			randomNumberLength: number = 100,
+			randomNumber: number,
 			randomNumbers: number[] = [...Array(randomNumberLength)].map((e) => Math.random()),
 			randomNumbersIndex: number = 0,
 			timestampAudio: number = performance.now(),
@@ -311,13 +323,14 @@ class WorkerMainCalcEngine {
 			statAudioRaw: Float32Array,
 			velMaxAbs: number,
 			volumeModifier: number,
+			weaponAudioCount: number,
 			weaponDetonationAtomizeRadius: number,
 			weaponDetonationExplosiveRadius: number,
 			weaponDamageArmor: number,
 			weaponDamageExplosive: number,
 			weaponDamageStandard: number,
 			weaponType: WeaponType,
-			weaponTypeProperties: WeaponTypeProperty,
+			weaponTypeProperty: WeaponTypeProperty,
 			world: World,
 			worldBedrock: boolean,
 			x: number,
@@ -327,21 +340,6 @@ class WorkerMainCalcEngine {
 			y: number,
 			yNext: number,
 			yVel: number;
-
-		// dirtActive: GamingCanvasDoubleLinkedList<ParticleCalculated<null>> = new GamingCanvasDoubleLinkedList(), // Needs grid to optimize calcs
-		// 	calcAnnihilationRadius: number,
-		// 	calcArcTan: number,
-		// 	calcDistance: number,
-		// 	calcDamageExplosive: number,
-		// 	calcExplosiveRadius: number,
-		// 	mathCOS = Math.cos,
-		// 	mathSIN = Math.sin,
-		// 	particles: Map<number, ParticleCalculated<any>> = new Map(),
-		// 	shot: GamingCanvasDoubleLinkedListNode<ParticleCalculated<Weapon>> | undefined,
-		// 	shotData: ParticleCalculated<Weapon>,
-		// 	shotComplete: boolean,
-		// 	shotTypeProperty: WeaponTypeProperty,
-		// 	shots: GamingCanvasDoubleLinkedList<ParticleCalculated<Weapon>> = WorkerMainCalcEngine.shots,
 
 		/**
 		 * @param gridIndex allows for 3d audio with live updates
@@ -824,6 +822,7 @@ class WorkerMainCalcEngine {
 								if (particle.type === ParticleType.WEAPON) {
 									// Weapon particle exploded
 									collisionWeapons.pushEnd({
+										id: particle.id,
 										gridIndex: posXInteger * gridSideLength + posYInteger,
 										type: particle.typeValue,
 									});
@@ -1506,20 +1505,37 @@ class WorkerMainCalcEngine {
 
 							// Calc: Weapons
 							if (collisionWeapons.length !== 0) {
+								weaponAudioCount = 0;
+
 								// Add new explosions to the end of the linked list to chain explosions
 								collisionWeapon = collisionWeapons.popStart();
 								while (collisionWeapon !== undefined) {
 									// Meta
 									gridIndex = collisionWeapon.gridIndex;
 									weaponType = collisionWeapon.type;
-									weaponTypeProperties = WeaponTypeProperties[weaponType];
+									weaponTypeProperty = WeaponTypeProperties[weaponType];
 
 									// Meta: Extended
-									weaponDetonationAtomizeRadius = weaponTypeProperties.detonationAtomizeRadius;
-									weaponDetonationExplosiveRadius = weaponTypeProperties.detonationExplosiveRadius;
-									weaponDamageArmor = weaponTypeProperties.damageArmor;
-									weaponDamageExplosive = weaponTypeProperties.damageExplosive;
-									weaponDamageStandard = weaponTypeProperties.damageStandard;
+									weaponDetonationAtomizeRadius = weaponTypeProperty.detonationAtomizeRadius;
+									weaponDetonationExplosiveRadius = weaponTypeProperty.detonationExplosiveRadius;
+									weaponDamageArmor = weaponTypeProperty.damageArmor;
+									weaponDamageExplosive = weaponTypeProperty.damageExplosive;
+									weaponDamageStandard = weaponTypeProperty.damageStandard;
+
+									// Send for animation
+									explosions.push(collisionWeapon);
+
+									// Audio
+									if (weaponAudioCount < 5) {
+										weaponAudioCount++;
+
+										setTimeout(() => {
+											randomNumber =
+												((randomNumbers[randomNumbersIndex++ % randomNumberLength] * (assetCategoryEffectExplosions.length - 1)) | 0) +
+												1;
+											audioPlay(AssetCategory.AUDIO_EFFECT, assetCategoryEffectExplosions[randomNumber], 1.5, gridIndex);
+										}, 60 * weaponAudioCount);
+									}
 
 									// Calc: Explosion
 									y = gridIndex % gridSideLength;
@@ -1536,7 +1552,7 @@ class WorkerMainCalcEngine {
 											if ((gridData[gridIndexEff] & worldEncodingMaskHealth) !== 0) {
 												distance = (((xNext - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
 
-												if (distance <= weaponDetonationAtomizeRadius) {
+												if (weaponDetonationAtomizeRadius !== 0 && distance <= weaponDetonationAtomizeRadius) {
 													// Trigger a weapon?
 													collisionNextType = gridData[gridIndexEff] & worldEncodingMaskSolidType;
 													if ((collisionNextType & SolidTypeMuxWeapon) !== 0) {
@@ -1549,7 +1565,7 @@ class WorkerMainCalcEngine {
 													// Elements within this distance are instantly deleted
 													gridData[gridIndexEff] = 0;
 													gridUpdate = true;
-												} else if (distance <= weaponDetonationExplosiveRadius) {
+												} else if (weaponDetonationExplosiveRadius !== 0 && distance <= weaponDetonationExplosiveRadius) {
 													// Trigger a weapon?
 													collisionNextType = gridData[gridIndexEff] & worldEncodingMaskSolidType;
 													if ((collisionNextType & SolidTypeMuxWeapon) !== 0) {
@@ -1574,7 +1590,7 @@ class WorkerMainCalcEngine {
 														/**
 														 * Particle: Solid
 														 */
-														if (distance <= weaponDetonationAtomizeRadius) {
+														if (weaponDetonationAtomizeRadius !== 0 && distance <= weaponDetonationAtomizeRadius) {
 															// Elements within this distance are instantly deleted
 
 															particleMap.delete(collisionNextParticle.gridIndex);
@@ -1586,7 +1602,7 @@ class WorkerMainCalcEngine {
 																// Recover the particle if the pool is low
 																particlePool.pushEndNode(collisionNextParticle.node);
 															}
-														} else if (distance <= weaponDetonationExplosiveRadius) {
+														} else if (weaponDetonationExplosiveRadius !== 0 && distance <= weaponDetonationExplosiveRadius) {
 															// Elements within this distance are energized
 
 															gridUpdate = true;
@@ -1594,16 +1610,26 @@ class WorkerMainCalcEngine {
 																case SolidType.DIRT:
 																case SolidType.LAVA:
 																case SolidType.WATER:
-																	// Arctan of the explosion origin to pixel center
-																	// calcArcTan = Math.atan2(y + 0.5 - yPos, xPos - (x + 0.5)) + GamingCanvasConstPI_1_000;
-																	// if (calcArcTan < 0) {
-																	// 	calcArcTan += GamingCanvasConstPI_2_000;
-																	// } else if (calcArcTan >= GamingCanvasConstPI_2_000) {
-																	// 	calcArcTan -= GamingCanvasConstPI_2_000;
-																	// }
-																	// // shotData.arctan = calcArcTan; // this value should be calc'd between current and previous positions
-																	// // pixel.velX += calcDamageExplosive * mathCOS(x); // attach to new object??
-																	// // pixel.velY += calcDamageExplosive * mathSIN(x); // attach to new object??
+																	// Determine direction of interaction
+																	arcTan = mathAtan2(yNext - y, x - xNext) + GamingCanvasConstPI_1_000;
+																	if (arcTan < 0) {
+																		arcTan += GamingCanvasConstPI_2_000;
+																	} else if (arcTan >= GamingCanvasConstPI_2_000) {
+																		arcTan -= GamingCanvasConstPI_2_000;
+																	}
+																	collisionNextParticle.arctan = arcTan;
+
+																	// Energize particle momentum
+																	force = (weaponDetonationExplosiveRadius / distance) * 0.25;
+																	forceX = force * mathCos(arcTan);
+																	forceY = force * mathSin(arcTan);
+
+																	if (Math.abs(collisionNextParticle.velX + forceX) < forceVelMax) {
+																		collisionNextParticle.velX += forceX;
+																	}
+																	if (Math.abs(collisionNextParticle.velY + forceY) < forceVelMax) {
+																		collisionNextParticle.velY += forceY;
+																	}
 																	break;
 																case SolidType.ROCK:
 																	break;
@@ -1785,6 +1811,7 @@ class WorkerMainCalcEngine {
 						{
 							cmd: WorkerMainCalcBusOutputCmd.DATA,
 							data: {
+								explosions: explosions.length !== 0 ? explosions : undefined,
 								grid: gridClone,
 								particles: particlesEncoded,
 								splashes: physicsSplashesEncoded,
@@ -1794,6 +1821,11 @@ class WorkerMainCalcEngine {
 					],
 					buffers,
 				);
+
+				// Reset: Explosions
+				if (explosions.length !== 0) {
+					explosions.length = 0;
+				}
 			}
 		};
 

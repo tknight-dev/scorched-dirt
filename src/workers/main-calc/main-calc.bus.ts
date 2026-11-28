@@ -9,7 +9,7 @@ import {
 	WorkerMainCalcBusOutputAudio,
 	WorkerMainCalcBusOutputCmd,
 	WorkerMainCalcBusOutputData,
-	WorkerMainCalcBusOutputDataStats,
+	WorkerMainCalcBusOutputStats,
 	WorkerMainCalcBusOutputPayload,
 } from './main-calc.model.js';
 
@@ -21,7 +21,7 @@ export class WorkerMainCalcBus {
 	private static callbackAudio: (data: WorkerMainCalcBusOutputAudio) => void;
 	private static callbackData: (data: WorkerMainCalcBusOutputData) => void;
 	private static callbackInitComplete: (status: boolean) => void;
-	private static callbackStats: (data: WorkerMainCalcBusOutputDataStats) => void;
+	private static callbackStats: (data: WorkerMainCalcBusOutputStats) => void;
 	private static worker: Worker;
 
 	public static initialize(settings: WorkerMainCalcBusInputDataSettings, world: World, callback: (status: boolean) => void): void {
@@ -74,7 +74,7 @@ export class WorkerMainCalcBus {
 						break;
 					case WorkerMainCalcBusOutputCmd.STATS:
 						if (WorkerMainCalcBus.callbackStats !== undefined) {
-							WorkerMainCalcBus.callbackStats(<WorkerMainCalcBusOutputDataStats>payload.data);
+							WorkerMainCalcBus.callbackStats(<WorkerMainCalcBusOutputStats>payload.data);
 						}
 						break;
 				}
@@ -121,7 +121,7 @@ export class WorkerMainCalcBus {
 		WorkerMainCalcBus.callbackData = callbackData;
 	}
 
-	public static setCallbackStats(callbackStats: (data: WorkerMainCalcBusOutputDataStats) => void): void {
+	public static setCallbackStats(callbackStats: (data: WorkerMainCalcBusOutputStats) => void): void {
 		WorkerMainCalcBus.callbackStats = callbackStats;
 	}
 }

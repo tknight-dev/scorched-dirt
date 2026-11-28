@@ -70,12 +70,12 @@ export enum WorkerParticlesVideoBusOutputCmd {
 	STATS,
 }
 
-export interface WorkerParticlesVideoBusOutputDataStats {
+export interface WorkerParticlesVideoBusOutputStats {
 	all: Float32Array;
 	fps: number;
 }
 
 export interface WorkerParticlesVideoBusOutputPayload {
 	cmd: WorkerParticlesVideoBusOutputCmd;
-	data: boolean | WorkerParticlesVideoBusOutputDataStats;
+	data: boolean | WorkerParticlesVideoBusOutputStats;
 }

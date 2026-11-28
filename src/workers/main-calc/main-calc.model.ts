@@ -2,7 +2,7 @@ import { FPS, WindStrength, WorldSize } from '../../models/settings.model.js';
 import { World } from '../../models/world.model.js';
 import { ParticleInitial } from '../../models/physics.model.js';
 import { GamingCanvasGridUint32Array } from '../../gaming-canvas/modules/grid/grid.js';
-import { Weapon } from '../../models/weapon.model.js';
+import { Weapon, WeaponType } from '../../models/weapon.model.js';
 
 /**
  * @author tknight-dev
@@ -78,13 +78,20 @@ export interface WorkerMainCalcBusOutputAudio {
 }
 
 export interface WorkerMainCalcBusOutputData {
+	explosions?: WorkerMainCalcBusOutputExplosion[];
 	grid?: GamingCanvasGridUint32Array;
 	particles?: Uint32Array;
 	splashes?: Uint32Array;
 	worldSize: WorldSize;
 }
 
-export interface WorkerMainCalcBusOutputDataStats {
+export interface WorkerMainCalcBusOutputExplosion {
+	id?: number;
+	gridIndex: number;
+	type: WeaponType;
+}
+
+export interface WorkerMainCalcBusOutputStats {
 	all: Float32Array;
 	audio: Float32Array;
 	particleCount: number;
@@ -93,5 +100,5 @@ export interface WorkerMainCalcBusOutputDataStats {
 
 export interface WorkerMainCalcBusOutputPayload {
 	cmd: WorkerMainCalcBusOutputCmd;
-	data: boolean | WorkerMainCalcBusOutputAudio | WorkerMainCalcBusOutputData | WorkerMainCalcBusOutputDataStats;
+	data: boolean | WorkerMainCalcBusOutputAudio | WorkerMainCalcBusOutputData | WorkerMainCalcBusOutputExplosion | WorkerMainCalcBusOutputStats;
 }

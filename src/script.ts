@@ -9,13 +9,13 @@ import { ModuleInput } from './modules/input.js';
 import { ModuleSettings } from './modules/settings.js';
 import { ModuleWorld } from './modules/world.js';
 import { WorkerEffectsVideoBus } from './workers/effects-video/effects-video.bus.js';
-import { WorkerEffectsVideoBusOutputDataStats } from './workers/effects-video/effects-video.model.js';
+import { WorkerEffectsVideoBusOutputStats } from './workers/effects-video/effects-video.model.js';
 import { WorkerGridVideoBus } from './workers/grid-video/grid-video.bus.js';
-import { WorkerGridVideoBusOutputDataStats } from './workers/grid-video/grid-video.model.js';
+import { WorkerGridVideoBusOutputStats } from './workers/grid-video/grid-video.model.js';
 import { WorkerMainCalcBus } from './workers/main-calc/main-calc.bus.js';
-import { WorkerMainCalcBusOutputDataStats } from './workers/main-calc/main-calc.model.js';
+import { WorkerMainCalcBusOutputStats } from './workers/main-calc/main-calc.model.js';
 import { WorkerParticlesVideoBus } from './workers/particles-video/particles-video.bus.js';
-import { WorkerParticlesVideoBusOutputDataStats } from './workers/particles-video/particles-video.model.js';
+import { WorkerParticlesVideoBusOutputStats } from './workers/particles-video/particles-video.model.js';
 import { World } from './models/world.model.js';
 
 /**
@@ -76,7 +76,7 @@ ${displayNumber(<number>GamingCanvasStat.calc(stat, GamingCanvasStatCalcType.MIN
 			precision: number = 2;
 
 		// Stats
-		WorkerEffectsVideoBus.setCallbackStats((data: WorkerEffectsVideoBusOutputDataStats) => {
+		WorkerEffectsVideoBus.setCallbackStats((data: WorkerEffectsVideoBusOutputStats) => {
 			const all: GamingCanvasStat = GamingCanvasStat.decode(data.all);
 
 			ModuleDOM.elPerformanceEffectsVideoAll.innerHTML = displayNumberAll(all, precision);
@@ -84,7 +84,7 @@ ${displayNumber(<number>GamingCanvasStat.calc(stat, GamingCanvasStatCalcType.MIN
 			ScorchedDirt.statFPS['effects-video'] = data.fps;
 			ScorchedDirt.displayStatFPS();
 		});
-		WorkerGridVideoBus.setCallbackStats((data: WorkerGridVideoBusOutputDataStats) => {
+		WorkerGridVideoBus.setCallbackStats((data: WorkerGridVideoBusOutputStats) => {
 			const all: GamingCanvasStat = GamingCanvasStat.decode(data.all);
 
 			ModuleDOM.elPerformanceGridVideoAll.innerHTML = displayNumberAll(all, precision);
@@ -92,7 +92,7 @@ ${displayNumber(<number>GamingCanvasStat.calc(stat, GamingCanvasStatCalcType.MIN
 			ScorchedDirt.statFPS['grid-video'] = data.fps;
 			ScorchedDirt.displayStatFPS();
 		});
-		WorkerMainCalcBus.setCallbackStats((data: WorkerMainCalcBusOutputDataStats) => {
+		WorkerMainCalcBus.setCallbackStats((data: WorkerMainCalcBusOutputStats) => {
 			const all: GamingCanvasStat = GamingCanvasStat.decode(data.all),
 				audio: GamingCanvasStat = GamingCanvasStat.decode(data.audio);
 
@@ -101,7 +101,7 @@ ${displayNumber(<number>GamingCanvasStat.calc(stat, GamingCanvasStatCalcType.MIN
 			ModuleDOM.elPerformanceMainParticleCount.innerHTML = displayNumber(data.particleCount, 0, '', '');
 			ModuleDOM.elPerformanceMainParticlePoolSize.innerHTML = displayNumber(data.particlePoolSize, 0, '', '');
 		});
-		WorkerParticlesVideoBus.setCallbackStats((data: WorkerParticlesVideoBusOutputDataStats) => {
+		WorkerParticlesVideoBus.setCallbackStats((data: WorkerParticlesVideoBusOutputStats) => {
 			const all: GamingCanvasStat = GamingCanvasStat.decode(data.all);
 
 			ModuleDOM.elPerformanceParticleVideoAll.innerHTML = displayNumberAll(all, precision);

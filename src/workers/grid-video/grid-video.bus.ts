@@ -8,7 +8,7 @@ import {
 	WorkerGridVideoBusInputDataSettings,
 	WorkerGridVideoBusInputDataView,
 	WorkerGridVideoBusOutputCmd,
-	WorkerGridVideoBusOutputDataStats,
+	WorkerGridVideoBusOutputStats,
 	WorkerGridVideoBusOutputPayload,
 } from './grid-video.model.js';
 
@@ -18,7 +18,7 @@ import {
 
 export class WorkerGridVideoBus {
 	private static callbackInitComplete: (status: boolean) => void;
-	private static callbackStats: (data: WorkerGridVideoBusOutputDataStats) => void;
+	private static callbackStats: (data: WorkerGridVideoBusOutputStats) => void;
 	private static worker: Worker;
 
 	public static initialize(
@@ -80,7 +80,7 @@ export class WorkerGridVideoBus {
 						break;
 					case WorkerGridVideoBusOutputCmd.STATS:
 						if (WorkerGridVideoBus.callbackStats !== undefined) {
-							WorkerGridVideoBus.callbackStats(<WorkerGridVideoBusOutputDataStats>payload.data);
+							WorkerGridVideoBus.callbackStats(<WorkerGridVideoBusOutputStats>payload.data);
 						}
 						break;
 				}
@@ -155,7 +155,7 @@ export class WorkerGridVideoBus {
 		});
 	}
 
-	public static setCallbackStats(callbackStats: (data: WorkerGridVideoBusOutputDataStats) => void): void {
+	public static setCallbackStats(callbackStats: (data: WorkerGridVideoBusOutputStats) => void): void {
 		WorkerGridVideoBus.callbackStats = callbackStats;
 	}
 }

@@ -7,7 +7,9 @@ import {
 	GamingCanvasStat,
 } from '../../gaming-canvas/main/index.js';
 import { GamingCanvasGridCamera, GamingCanvasGridUint32Array, GamingCanvasGridViewport } from '../../gaming-canvas/modules/grid/index.js';
+import { WeaponType, WeaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
 import { SolidType, World } from '../../models/world.model.js';
+import { WorkerMainCalcBusOutputExplosion } from '../main-calc/main-calc.model.js';
 import {
 	WorkerEffectsVideoBusInputCmd,
 	WorkerEffectsVideoBusInputDataCalc,
@@ -57,9 +59,9 @@ self.onmessage = (event: MessageEvent) => {
 };
 
 interface Effect {
-	collisionType: SolidType;
-	id: number;
+	id?: number;
 	node: GamingCanvasDoubleLinkedListNode<Effect>;
+	particleType: SolidType | WeaponType;
 	randomSeed1: number;
 	randomSeed2: number;
 	timestamp: number;
@@ -70,6 +72,7 @@ interface Effect {
 }
 
 enum EffectType {
+	EXPLOSION,
 	SPLASH,
 }
 
@@ -172,7 +175,8 @@ class WorkerEffectsVideoEngine {
 	 * Main Loop
 	 */
 	private static animationLoop(): void {
-		let effect: Effect | undefined,
+		let distance: number,
+			effect: Effect | undefined,
 			effectIdCount: number = 0,
 			effectNode: GamingCanvasDoubleLinkedListNode<Effect> | undefined,
 			effectNodeNext: GamingCanvasDoubleLinkedListNode<Effect> | undefined,
@@ -183,6 +187,7 @@ class WorkerEffectsVideoEngine {
 			effectStateRandom2: boolean,
 			effectStateTimer: boolean,
 			effectTimestampDelta: number,
+			explosion: WorkerMainCalcBusOutputExplosion,
 			frameCount: number = 0,
 			gridCamera: GamingCanvasGridCamera = new GamingCanvasGridCamera(),
 			gridHeightMap: Uint32Array,
@@ -222,9 +227,14 @@ class WorkerEffectsVideoEngine {
 			timestampDelta: number,
 			timestampStats: number = performance.now(),
 			timestampThen: number = performance.now(),
+			weaponDetonationAtomizeRadius: number,
+			weaponDetonationExplosiveRadius: number,
+			weaponTypeProperty: WeaponTypeProperty,
 			world: World,
 			x: number,
+			xNext: number,
 			y: number,
+			yNext: number,
 			yMax: number;
 
 		const go = (timestampNow: number) => {
@@ -237,6 +247,36 @@ class WorkerEffectsVideoEngine {
 			// Config
 			if (WorkerEffectsVideoEngine.calcNew === true) {
 				WorkerEffectsVideoEngine.calcNew = false;
+
+				if (WorkerEffectsVideoEngine.calc.explosions !== undefined) {
+					for (explosion of WorkerEffectsVideoEngine.calc.explosions) {
+						// Pull from pool first
+						effectNode = effectsPool.popStartNode();
+						if (effectNode === undefined) {
+							effectNode = {
+								data: <Effect>{
+									id: effectIdCount++,
+								},
+							};
+							effectNode.data.node = effectNode;
+						}
+						effect = effectNode.data;
+
+						// Config
+						effect.id = explosion.id;
+						effect.particleType = explosion.type;
+						effect.randomSeed1 = randomNumbers[randomNumbersIndex++ % randomNumberLength];
+						effect.randomSeed2 = randomNumbers[randomNumbersIndex++ % randomNumberLength];
+						effect.timestamp = timestampNow;
+						effect.type = EffectType.EXPLOSION;
+						effect.velocity = 0;
+						effect.y = explosion.gridIndex % gridSideLength;
+						effect.x = (explosion.gridIndex - effect.y) / gridSideLength;
+
+						// Done
+						effects.pushEndNode(effectNode);
+					}
+				}
 
 				if (WorkerEffectsVideoEngine.calc.splashes !== undefined) {
 					for (i of WorkerEffectsVideoEngine.calc.splashes) {
@@ -253,7 +293,7 @@ class WorkerEffectsVideoEngine {
 						effect = effectNode.data;
 
 						// Config
-						effect.collisionType = (i >> 4) & 0xff;
+						effect.particleType = (i >> 4) & 0xff;
 						effect.randomSeed1 = randomNumbers[randomNumbersIndex++ % randomNumberLength];
 						effect.randomSeed2 = randomNumbers[randomNumbersIndex++ % randomNumberLength];
 						effect.timestamp = timestampNow;
@@ -376,6 +416,50 @@ class WorkerEffectsVideoEngine {
 
 					// Effect
 					switch (effect.type) {
+						case EffectType.EXPLOSION:
+							weaponTypeProperty = WeaponTypeProperties[<WeaponType>effect.particleType];
+							weaponDetonationAtomizeRadius = weaponTypeProperty.detonationAtomizeRadius;
+							weaponDetonationExplosiveRadius = weaponTypeProperty.detonationExplosiveRadius;
+
+							switch (effect.particleType) {
+								case WeaponType.ARMOR_PIERCING:
+								case WeaponType.BUNKER_BUSTER:
+								case WeaponType.DIRT_BOMB:
+								case WeaponType.HIGH_EXPLOSIVE:
+								case WeaponType.STANDARD:
+								default:
+									if (effectTimestampDelta > 1000) {
+										effects.remove(effectNode);
+									} else {
+										x = effect.x;
+										y = effect.y;
+
+										if (
+											x >= gridViewportWidthStartEff - weaponDetonationExplosiveRadius &&
+											x <= gridViewportWidthStopEff + weaponDetonationExplosiveRadius &&
+											y >= gridViewportHeightStartEff - weaponDetonationExplosiveRadius &&
+											y <= yMax + weaponDetonationExplosiveRadius
+										) {
+											// Explosion
+											if (weaponDetonationExplosiveRadius !== 0) {
+												offscreenCanvasContext.fillStyle = 'rgba(255,0,0,0.25)';
+												offscreenCanvasContext.beginPath();
+												offscreenCanvasContext.arc(x + 0.5, y + 0.5, weaponDetonationExplosiveRadius + 1, 0, 2 * Math.PI);
+												offscreenCanvasContext.fill();
+											}
+
+											// Atomizer
+											if (weaponDetonationAtomizeRadius !== 0) {
+												offscreenCanvasContext.fillStyle = 'rgba(255,255,255,0.75)';
+												offscreenCanvasContext.beginPath();
+												offscreenCanvasContext.arc(x + 0.5, y + 0.5, weaponDetonationAtomizeRadius + 1, 0, 2 * Math.PI);
+												offscreenCanvasContext.fill();
+											}
+										}
+									}
+									break;
+							}
+							break;
 						case EffectType.SPLASH:
 							if (effectStateRandom1 === true ? effectTimestampDelta > 750 : effectTimestampDelta > 600) {
 								effects.remove(effectNode);
@@ -385,7 +469,7 @@ class WorkerEffectsVideoEngine {
 
 								if (x >= gridViewportWidthStartEff && x <= gridViewportWidthStopEff && y >= gridViewportHeightStartEff && y <= yMax) {
 									// Water color
-									switch (effect.collisionType) {
+									switch (effect.particleType) {
 										case SolidType.LAVA:
 											effectStateTimer = effectTimestampDelta % 500 > 250;
 											if ((effectStateRandom1 === true ? effectStateTimer : !effectStateTimer) === true) {
@@ -403,7 +487,7 @@ class WorkerEffectsVideoEngine {
 											}
 											break;
 										default:
-											console.error('EffectsVideo: unexpected splash type "', effect.collisionType, '"');
+											console.error('EffectsVideo: unexpected splash type "', effect.particleType, '"');
 											break;
 									}
 
@@ -415,17 +499,17 @@ class WorkerEffectsVideoEngine {
 									);
 
 									// Splash attributes
-									if(effect.velocity > 0.8) {
+									if (effect.velocity > 0.8) {
 										// console.log("BIG", effect.velocity);
 										splashHeight = gridViewportCellSizePx * 5;
 										splashOffset = 3;
 										splashWidth = 3;
-									}else if(effect.velocity > 0.4) {
+									} else if (effect.velocity > 0.4) {
 										// console.log("MED", effect.velocity);
 										splashHeight = gridViewportCellSizePx * 3;
 										splashOffset = 2;
 										splashWidth = 1;
-									}else {
+									} else {
 										// console.log("SM", effect.velocity);
 										splashOffset = 1;
 										splashHeight = gridViewportCellSizePx;

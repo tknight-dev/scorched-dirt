@@ -9,7 +9,7 @@ import {
 	WorkerEffectsVideoBusInputDataSettings,
 	WorkerEffectsVideoBusInputDataView,
 	WorkerEffectsVideoBusOutputCmd,
-	WorkerEffectsVideoBusOutputDataStats,
+	WorkerEffectsVideoBusOutputStats,
 	WorkerEffectsVideoBusOutputPayload,
 } from './effects-video.model.js';
 
@@ -19,7 +19,7 @@ import {
 
 export class WorkerEffectsVideoBus {
 	private static callbackInitComplete: (status: boolean) => void;
-	private static callbackStats: (data: WorkerEffectsVideoBusOutputDataStats) => void;
+	private static callbackStats: (data: WorkerEffectsVideoBusOutputStats) => void;
 	private static worker: Worker;
 
 	public static initialize(
@@ -81,7 +81,7 @@ export class WorkerEffectsVideoBus {
 						break;
 					case WorkerEffectsVideoBusOutputCmd.STATS:
 						if (WorkerEffectsVideoBus.callbackStats !== undefined) {
-							WorkerEffectsVideoBus.callbackStats(<WorkerEffectsVideoBusOutputDataStats>payload.data);
+							WorkerEffectsVideoBus.callbackStats(<WorkerEffectsVideoBusOutputStats>payload.data);
 						}
 						break;
 				}
@@ -162,7 +162,7 @@ export class WorkerEffectsVideoBus {
 		});
 	}
 
-	public static setCallbackStats(callbackStats: (data: WorkerEffectsVideoBusOutputDataStats) => void): void {
+	public static setCallbackStats(callbackStats: (data: WorkerEffectsVideoBusOutputStats) => void): void {
 		WorkerEffectsVideoBus.callbackStats = callbackStats;
 	}
 }

@@ -1,6 +1,7 @@
 import { FPS } from '../../models/settings.model.js';
 import { GamingCanvasRenderStyle, GamingCanvasReport } from '../../gaming-canvas/main/index.js';
 import { World } from '../../models/world.model.js';
+import { WorkerMainCalcBusOutputExplosion } from '../main-calc/main-calc.model.js';
 
 /**
  * @author tknight-dev
@@ -27,6 +28,7 @@ export enum WorkerEffectsVideoBusInputCmd {
 }
 
 export interface WorkerEffectsVideoBusInputDataCalc {
+	explosions?: WorkerMainCalcBusOutputExplosion[];
 	splashes?: Uint32Array;
 }
 
@@ -75,12 +77,12 @@ export enum WorkerEffectsVideoBusOutputCmd {
 	STATS,
 }
 
-export interface WorkerEffectsVideoBusOutputDataStats {
+export interface WorkerEffectsVideoBusOutputStats {
 	all: Float32Array;
 	fps: number;
 }
 
 export interface WorkerEffectsVideoBusOutputPayload {
 	cmd: WorkerEffectsVideoBusOutputCmd;
-	data: boolean | WorkerEffectsVideoBusOutputDataStats;
+	data: boolean | WorkerEffectsVideoBusOutputStats;
 }
