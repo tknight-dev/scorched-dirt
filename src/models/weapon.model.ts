@@ -29,7 +29,7 @@ export interface WeaponTypeProperty {
 	weight: number;
 }
 
-export const WeaponTypeProperties: { [key in WeaponType]: WeaponTypeProperty } = {
+export const weaponTypeProperties: { [key in WeaponType]: WeaponTypeProperty } = {
 	[WeaponType.ARMOR_PIERCING]: {
 		cost: 0,
 		damageArmor: 8,

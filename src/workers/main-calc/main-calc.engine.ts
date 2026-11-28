@@ -27,7 +27,7 @@ import {
 	ParticleType,
 } from '../../models/physics.model.js';
 import { WindStrength, WorldSize } from '../../models/settings.model.js';
-import { Weapon, WeaponType, WeaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
+import { Weapon, WeaponType, weaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
 import {
 	WorkerMainCalcBusInputCmd,
 	WorkerMainCalcBusInputDataInit,
@@ -326,6 +326,7 @@ class WorkerMainCalcEngine {
 			weaponAudioCount: number,
 			weaponDetonationAtomizeRadius: number,
 			weaponDetonationExplosiveRadius: number,
+			weaponDetonationEnergize: boolean,
 			weaponDamageArmor: number,
 			weaponDamageExplosive: number,
 			weaponDamageStandard: number,
@@ -370,7 +371,7 @@ class WorkerMainCalcEngine {
 						data: {
 							assetId: assetId,
 							pan: Math.max(-1, Math.min(1, (2 * audioInstance.x) / gridSideLength - 1)),
-							volume: audioProperties.volume * Math.max(0.1, Math.min(1, audioInstance.y / gridYLimit)) * volumeModifier,
+							volume: audioProperties.volume,
 							request: request,
 						},
 					},
@@ -1513,7 +1514,7 @@ class WorkerMainCalcEngine {
 									// Meta
 									gridIndex = collisionWeapon.gridIndex;
 									weaponType = collisionWeapon.type;
-									weaponTypeProperty = WeaponTypeProperties[weaponType];
+									weaponTypeProperty = weaponTypeProperties[weaponType];
 
 									// Meta: Extended
 									weaponDetonationAtomizeRadius = weaponTypeProperty.detonationAtomizeRadius;
@@ -1575,6 +1576,27 @@ class WorkerMainCalcEngine {
 														});
 													} else {
 														// Elements within this distance are energized
+														switch (collisionNextType) {
+															case SolidType.DIRT:
+															case SolidType.LAVA:
+															case SolidType.WATER:
+																weaponDetonationEnergize = true;
+
+																// New particle
+																collisionNextParticle = particleFromPool(
+																	gridIndexEff,
+																	(gridData[gridIndexEff] & worldEncodingMaskHealth) >> worldEncodingShiftHealth,
+																	ParticleType.SOLID,
+																	collisionNextType,
+																	xNext,
+																	yNext,
+																);
+																gridData[gridIndexEff] = 0;
+																gridUpdate = true;
+																break;
+															case SolidType.ROCK:
+																break;
+														}
 													}
 												}
 											} else {
@@ -1606,30 +1628,11 @@ class WorkerMainCalcEngine {
 															// Elements within this distance are energized
 
 															gridUpdate = true;
-															switch (gridData[gridIndexEff] & worldEncodingMaskSolidType) {
+															switch (collisionNextParticle.typeValue) {
 																case SolidType.DIRT:
 																case SolidType.LAVA:
 																case SolidType.WATER:
-																	// Determine direction of interaction
-																	arcTan = mathAtan2(yNext - y, x - xNext) + GamingCanvasConstPI_1_000;
-																	if (arcTan < 0) {
-																		arcTan += GamingCanvasConstPI_2_000;
-																	} else if (arcTan >= GamingCanvasConstPI_2_000) {
-																		arcTan -= GamingCanvasConstPI_2_000;
-																	}
-																	collisionNextParticle.arctan = arcTan;
-
-																	// Energize particle momentum
-																	force = (weaponDetonationExplosiveRadius / distance) * 0.25;
-																	forceX = force * mathCos(arcTan);
-																	forceY = force * mathSin(arcTan);
-
-																	if (Math.abs(collisionNextParticle.velX + forceX) < forceVelMax) {
-																		collisionNextParticle.velX += forceX;
-																	}
-																	if (Math.abs(collisionNextParticle.velY + forceY) < forceVelMax) {
-																		collisionNextParticle.velY += forceY;
-																	}
+																	weaponDetonationEnergize = true;
 																	break;
 																case SolidType.ROCK:
 																	break;
@@ -1655,6 +1658,32 @@ class WorkerMainCalcEngine {
 															particlePool.pushEndNode(collisionNextParticle.node);
 														}
 													}
+												}
+											}
+
+											// Energize Particle
+											if (weaponDetonationEnergize === true && collisionNextParticle !== undefined) {
+												weaponDetonationEnergize = false;
+
+												// Determine direction of interaction
+												arcTan = mathAtan2(yNext - y, x - xNext) + GamingCanvasConstPI_1_000;
+												if (arcTan < 0) {
+													arcTan += GamingCanvasConstPI_2_000;
+												} else if (arcTan >= GamingCanvasConstPI_2_000) {
+													arcTan -= GamingCanvasConstPI_2_000;
+												}
+												collisionNextParticle.arctan = arcTan;
+
+												// Energize particle momentum
+												force = (weaponDetonationExplosiveRadius / distance) * 0.25;
+												forceX = force * mathCos(arcTan);
+												forceY = force * mathSin(arcTan);
+
+												if (Math.abs(collisionNextParticle.velX + forceX) < forceVelMax) {
+													collisionNextParticle.velX += forceX;
+												}
+												if (Math.abs(collisionNextParticle.velY + forceY) < forceVelMax) {
+													collisionNextParticle.velY += forceY;
 												}
 											}
 										}

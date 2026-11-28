@@ -7,7 +7,7 @@ import {
 	GamingCanvasStat,
 } from '../../gaming-canvas/main/index.js';
 import { GamingCanvasGridCamera, GamingCanvasGridUint32Array, GamingCanvasGridViewport } from '../../gaming-canvas/modules/grid/index.js';
-import { WeaponType, WeaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
+import { WeaponType, weaponTypeProperties, WeaponTypeProperty } from '../../models/weapon.model.js';
 import { SolidType, World } from '../../models/world.model.js';
 import { WorkerMainCalcBusOutputExplosion } from '../main-calc/main-calc.model.js';
 import {
@@ -175,7 +175,8 @@ class WorkerEffectsVideoEngine {
 	 * Main Loop
 	 */
 	private static animationLoop(): void {
-		let distance: number,
+		let calc: number,
+			distance: number,
 			effect: Effect | undefined,
 			effectIdCount: number = 0,
 			effectNode: GamingCanvasDoubleLinkedListNode<Effect> | undefined,
@@ -189,6 +190,7 @@ class WorkerEffectsVideoEngine {
 			effectTimestampDelta: number,
 			explosion: WorkerMainCalcBusOutputExplosion,
 			frameCount: number = 0,
+			gradient: CanvasGradient,
 			gridCamera: GamingCanvasGridCamera = new GamingCanvasGridCamera(),
 			gridHeightMap: Uint32Array,
 			gridSideLength: number,
@@ -228,7 +230,9 @@ class WorkerEffectsVideoEngine {
 			timestampStats: number = performance.now(),
 			timestampThen: number = performance.now(),
 			weaponDetonationAtomizeRadius: number,
+			weaponDetonationAtomizeDurationInMs: number = 200,
 			weaponDetonationExplosiveRadius: number,
+			weaponDetonationExplosiveDurationInMs: number = 400,
 			weaponTypeProperty: WeaponTypeProperty,
 			world: World,
 			x: number,
@@ -417,7 +421,7 @@ class WorkerEffectsVideoEngine {
 					// Effect
 					switch (effect.type) {
 						case EffectType.EXPLOSION:
-							weaponTypeProperty = WeaponTypeProperties[<WeaponType>effect.particleType];
+							weaponTypeProperty = weaponTypeProperties[<WeaponType>effect.particleType];
 							weaponDetonationAtomizeRadius = weaponTypeProperty.detonationAtomizeRadius;
 							weaponDetonationExplosiveRadius = weaponTypeProperty.detonationExplosiveRadius;
 
@@ -428,7 +432,7 @@ class WorkerEffectsVideoEngine {
 								case WeaponType.HIGH_EXPLOSIVE:
 								case WeaponType.STANDARD:
 								default:
-									if (effectTimestampDelta > 1000) {
+									if (effectTimestampDelta > weaponDetonationExplosiveDurationInMs) {
 										effects.remove(effectNode);
 									} else {
 										x = effect.x;
@@ -440,20 +444,42 @@ class WorkerEffectsVideoEngine {
 											y >= gridViewportHeightStartEff - weaponDetonationExplosiveRadius &&
 											y <= yMax + weaponDetonationExplosiveRadius
 										) {
+											x += 0.5;
+											y += 0.5;
+
 											// Explosion
 											if (weaponDetonationExplosiveRadius !== 0) {
-												offscreenCanvasContext.fillStyle = 'rgba(255,0,0,0.25)';
+												calc = effectTimestampDelta / weaponDetonationExplosiveDurationInMs;
+												weaponDetonationExplosiveRadius *= calc;
+												calc = 1 - calc;
+
+												// Draw: Path
 												offscreenCanvasContext.beginPath();
-												offscreenCanvasContext.arc(x + 0.5, y + 0.5, weaponDetonationExplosiveRadius + 1, 0, 2 * Math.PI);
+												offscreenCanvasContext.arc(x, y, weaponDetonationExplosiveRadius + 1, 0, 2 * Math.PI);
+
+												// Draw: Fill
+												offscreenCanvasContext.lineWidth = 2;
+												offscreenCanvasContext.fillStyle = 'rgba(255,0,0,' + 0.75 * calc + ')';
+												offscreenCanvasContext.strokeStyle = 'rgba(128,0,0,' + 0.375 * calc + ')';
 												offscreenCanvasContext.fill();
+												offscreenCanvasContext.stroke();
 											}
 
 											// Atomizer
-											if (weaponDetonationAtomizeRadius !== 0) {
-												offscreenCanvasContext.fillStyle = 'rgba(255,255,255,0.75)';
+											if (weaponDetonationAtomizeRadius !== 0 && effectTimestampDelta < weaponDetonationAtomizeDurationInMs) {
+												calc = effectTimestampDelta / weaponDetonationAtomizeDurationInMs;
+												weaponDetonationAtomizeRadius *= calc;
+
+												// Draw: Path
 												offscreenCanvasContext.beginPath();
-												offscreenCanvasContext.arc(x + 0.5, y + 0.5, weaponDetonationAtomizeRadius + 1, 0, 2 * Math.PI);
+												offscreenCanvasContext.arc(x, y, weaponDetonationAtomizeRadius + 1, 0, 2 * Math.PI);
+
+												// Draw: Fill
+												offscreenCanvasContext.lineWidth = 2;
+												offscreenCanvasContext.fillStyle = 'rgba(255,255,255,' + 0.75 * calc + ')';
+												offscreenCanvasContext.strokeStyle = 'rgba(128,128,128,' + 0.375 * calc + ')';
 												offscreenCanvasContext.fill();
+												offscreenCanvasContext.stroke();
 											}
 										}
 									}
