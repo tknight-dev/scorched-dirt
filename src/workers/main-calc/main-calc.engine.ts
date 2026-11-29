@@ -958,6 +958,7 @@ class WorkerMainCalcEngine {
 														if (
 															Math.abs(particle.velY) > physicsSplashesVelocityMin &&
 															particleMap.has(gridIndex - 3) !== true &&
+															particleMap.has(gridIndex - 2) !== true &&
 															particleMap.has(gridIndex + 1) === true
 														) {
 															xNext = collisionNextParticle.posX | 0;
@@ -1061,7 +1062,8 @@ class WorkerMainCalcEngine {
 														gridIndex = (collisionNextParticle.posX | 0) * gridSideLength + (collisionNextParticle.posY | 0);
 														if (
 															Math.abs(particle.velY) > physicsSplashesVelocityMin &&
-															particleMap.has(gridIndex - 5) !== true &&
+															particleMap.has(gridIndex - 3) !== true &&
+															particleMap.has(gridIndex - 2) !== true &&
 															particleMap.has(gridIndex + 1) === true
 														) {
 															xNext = collisionNextParticle.posX | 0;
@@ -1169,9 +1171,16 @@ class WorkerMainCalcEngine {
 															// xNext = x + direction so as to not reference the immediate vertical column of liquids
 															for (
 																xNext = x + physicsLiquidDirection;
-																xNext !== -1 && xNext !== gridSideLength;
+																settingsEdgesWrap === true ? xNext !== x : xNext !== -1 && xNext !== gridSideLength;
 																xNext += physicsLiquidDirection
 															) {
+																if (settingsEdgesWrap === true && (xNext === -1 || xNext === gridSideLength)) {
+																	if (xNext === -1) {
+																		xNext = gridSideLength - 1;
+																	} else {
+																		xNext = 0;
+																	}
+																}
 																gridIndex = xNext * gridSideLength + yNext;
 
 																// Check if the next position is a particle
@@ -1284,47 +1293,58 @@ class WorkerMainCalcEngine {
 
 													for (physicsLiquidDirection of physicsLiquidDirections) {
 														xNext = x + physicsLiquidDirection;
+														if (settingsEdgesWrap === true && (xNext === -1 || xNext === gridSideLength)) {
+															if (xNext === -1) {
+																xNext = gridSideLength - 1;
+															} else {
+																xNext = 0;
+															}
+														}
+														gridIndex = xNext * gridSideLength + y;
 
-														if (xNext !== 0 && xNext !== gridSideLength) {
-															gridIndex = xNext * gridSideLength + y;
-
-															// Check if the next position is a particle
-															particleLiquid = particleMap.get(gridIndex);
-															if (particleLiquid !== undefined) {
-																// Check if the next same liquid position is stackable for redistribution
-																if (particle.typeValue === particleLiquid.typeValue) {
-																	xNext += physicsLiquidDirection;
-																	gridIndex = xNext * gridSideLength + y;
-
-																	particleLiquid = particleMap.get(gridIndex);
-																	if (particleLiquid === undefined && gridData[gridIndex] === 0) {
-																		// Move Particle to new position
-																		collisionNextResultHardStop = false;
-																		particle.posX += physicsLiquidDirection * 2;
-
-																		xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-																		if (xVel < physicsLiquidDirectionMomentumMax) {
-																			particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
-																		}
-
-																		physicsLiquidMoved = true;
+														// Check if the next position is a particle
+														particleLiquid = particleMap.get(gridIndex);
+														if (particleLiquid !== undefined) {
+															// Check if the next same liquid position is stackable for redistribution
+															if (particle.typeValue === particleLiquid.typeValue) {
+																xNext += physicsLiquidDirection;
+																if (settingsEdgesWrap === true && (xNext === -1 || xNext === gridSideLength)) {
+																	if (xNext === -1) {
+																		xNext = gridSideLength - 1;
+																	} else {
+																		xNext = 0;
 																	}
 																}
+																gridIndex = xNext * gridSideLength + y;
 
-																break;
-															} else if (gridData[gridIndex] === 0) {
-																// Move Particle to new position
-																collisionNextResultHardStop = false;
-																particle.posX += physicsLiquidDirection;
+																particleLiquid = particleMap.get(gridIndex);
+																if (particleLiquid === undefined && gridData[gridIndex] === 0) {
+																	// Move Particle to new position
+																	collisionNextResultHardStop = false;
+																	particle.posX += physicsLiquidDirection * 2;
 
-																xVel = particle.velX < 0 ? -particle.velX : particle.velX;
-																if (xVel < physicsLiquidDirectionMomentumMax) {
-																	particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																	xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+																	if (xVel < physicsLiquidDirectionMomentumMax) {
+																		particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+																	}
+
+																	physicsLiquidMoved = true;
 																}
-
-																physicsLiquidMoved = true;
-																break;
 															}
+
+															break;
+														} else if (gridData[gridIndex] === 0) {
+															// Move Particle to new position
+															collisionNextResultHardStop = false;
+															particle.posX += physicsLiquidDirection;
+
+															xVel = particle.velX < 0 ? -particle.velX : particle.velX;
+															if (xVel < physicsLiquidDirectionMomentumMax) {
+																particle.velX += physicsLiquidDirectionMomentum * physicsLiquidDirection;
+															}
+
+															physicsLiquidMoved = true;
+															break;
 														}
 													}
 												}
