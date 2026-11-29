@@ -336,9 +336,11 @@ class WorkerMainCalcEngine {
 			worldBedrock: boolean,
 			x: number,
 			xNextIndex: number,
+			xCalc: number,
 			xNext: number,
 			xVel: number,
 			y: number,
+			yCalc: number,
 			yNext: number,
 			yVel: number;
 
@@ -1561,7 +1563,18 @@ class WorkerMainCalcEngine {
 									// Calc: Explosion
 									y = gridIndex % gridSideLength;
 									x = (gridIndex - y) / gridSideLength;
-									for (xNext = x - weaponDetonationExplosiveRadius; xNext < x + weaponDetonationExplosiveRadius; xNext++) {
+									for (
+										xCalc = x - weaponDetonationExplosiveRadius, xNext = x - weaponDetonationExplosiveRadius;
+										xCalc < x + weaponDetonationExplosiveRadius;
+										xCalc++, xNext++
+									) {
+										if (settingsEdgesWrap === true && (xNext < 0 || xNext >= gridSideLength)) {
+											if (xNext < 0) {
+												xNext += gridSideLength;
+											} else {
+												xNext %= gridSideLength;
+											}
+										}
 										xNextIndex = xNext * gridSideLength;
 
 										for (yNext = y - weaponDetonationExplosiveRadius; yNext < y + weaponDetonationExplosiveRadius; yNext++) {
@@ -1571,7 +1584,7 @@ class WorkerMainCalcEngine {
 											 * Grid
 											 */
 											if ((gridData[gridIndexEff] & worldEncodingMaskHealth) !== 0) {
-												distance = (((xNext - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
+												distance = (((xCalc - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
 
 												if (weaponDetonationAtomizeRadius !== 0 && distance <= weaponDetonationAtomizeRadius) {
 													// Trigger a weapon?
@@ -1626,7 +1639,6 @@ class WorkerMainCalcEngine {
 												collisionNextParticle = particleMap.get(gridIndexEff);
 												if (collisionNextParticle !== undefined) {
 													collisionNextType = collisionNextParticle.type;
-													distance = (((xNext - x) ** 2 + (yNext - y) ** 2) ** 0.5) | 0;
 
 													if (collisionNextType === ParticleType.SOLID) {
 														/**
@@ -1700,7 +1712,15 @@ class WorkerMainCalcEngine {
 												forceY = force * mathSin(arcTan);
 
 												if (Math.abs(collisionNextParticle.velX + forceX) < forceVelMax) {
-													collisionNextParticle.velX += forceX;
+													// Correct x force when edge wrapping
+													if (
+														settingsEdgesWrap === true &&
+														Math.abs(collisionNextParticle.posX - x) > weaponDetonationExplosiveRadius
+													) {
+														collisionNextParticle.velX -= forceX;
+													} else {
+														collisionNextParticle.velX += forceX;
+													}
 												}
 												if (Math.abs(collisionNextParticle.velY + forceY) < forceVelMax) {
 													collisionNextParticle.velY += forceY;
